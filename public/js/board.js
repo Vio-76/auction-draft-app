@@ -55,6 +55,9 @@ function render(state) {
   for (const n of (fu && fu.done) || []) delete inFill[n];
   // Admin toggle: whether the available-budget bar shows at all (default on if unspecified).
   const showBudget = state.showBudgetOnBoard !== false;
+  // A sale arriving now: the winner's budget waits for the stage's card flight (stage.js).
+  const saleWinner = stageSaleWinner(state);
+  if (saleWinner && cardEls[saleWinner]) cardEls[saleWinner].budgetHold = true;
 
   const seen = {};
   for (let i = 0; i < teams.length; i++) {
@@ -79,6 +82,9 @@ function render(state) {
   renderPool(state.openPlayers || [], state.tiers || [], state.defaultMinBid, state.fill);
   renderFill(state.fill);
   renderTurn(state.turn, state.showTurnOrderOnBoard !== false);
+  // Both order sections hidden (no broke captains, turn order off): drop the row and its top margin.
+  const orderRow = document.querySelector('.order-row');
+  if (orderRow) orderRow.style.display = [...orderRow.children].some((c) => c.style.display !== 'none') ? '' : 'none';
   renderTurnFlag(state.turn, !!state.openingMessage || (!!state.soldMessage && !pickBanner) || !!(state.fill && state.fill.paused));
 }
 
@@ -157,11 +163,12 @@ function showMessage(root, msg) {
 
 // Header, top right: "<phase> · N teams". The turn order type / direction is admin-only.
 const PHASE_LABELS = { OPENING: 'Opening bid', BIDDING: 'Bidding', CLOSED: 'Paused', FILLUP: 'Fill-up round', FINISHED: 'Finished' };
+/** Section-header notes: the phase beside "Stage", the team count beside "Teams". */
 function updateSub(n, phase) {
-  const sub = document.getElementById('board-sub');
-  if (!sub) return;
-  const label = (n && PHASE_LABELS[phase]) || '';
-  sub.textContent = (label ? label + ' · ' : '') + n + (n === 1 ? ' team' : ' teams');
+  const ph = document.getElementById('stage-phase');
+  if (ph) setText(ph, (n && PHASE_LABELS[phase]) || '');
+  const cnt = document.getElementById('team-count');
+  if (cnt) setText(cnt, n ? String(n) : '');
 }
 
 function el(tag, cls, text) {
@@ -172,6 +179,29 @@ function el(tag, cls, text) {
 }
 function setText(node, v) { if (node.textContent !== v) node.textContent = v; }
 
+// Counts the number shown in `node` up or down to `to` over `ms` (ease-out); `fmt` turns a number
+// into the node's HTML. `base` names what is being counted (a player, a team's budget format): a
+// new base or ms 0 jumps straight to `to`. Repeating the same target is a no-op, and a newer call
+// replaces a running count. `resetCount` forgets the node after other code wrote it.
+// The board animates whatever the OS "reduce motion" setting says (it's a show screen), so no check here.
+function countTo(node, to, ms, fmt, base) {
+  if (node.countBase === base && node.countTarget === to) return;
+  const from = node.countBase === base && typeof node.countShown === 'number' ? node.countShown : to;
+  node.countBase = base;
+  node.countTarget = to;
+  const run = node.countRun = (node.countRun || 0) + 1;
+  if (!ms || from === to) { node.countShown = to; node.innerHTML = fmt(to); return; }
+  const t0 = performance.now();
+  (function step(now) {
+    if (node.countRun !== run) return;
+    const k = Math.max(0, Math.min(1, (now - t0) / ms)), e = 1 - Math.pow(1 - k, 3);
+    node.countShown = Math.round(from + (to - from) * e);
+    node.innerHTML = fmt(node.countShown);
+    if (k < 1) requestAnimationFrame(step);
+  })(t0);
+}
+function resetCount(node) { node.countBase = undefined; node.countRun = (node.countRun || 0) + 1; }
+
 // Captain / co-captain crowns (filled / outline), drawn in currentColor so they follow the name.
 const CROWN_PATH = 'M2.5 17 L4 7 L8.5 11 L12 4 L15.5 11 L20 7 L21.5 17 Z';
 const CROWN_FILLED = '<path d="' + CROWN_PATH + '" fill="currentColor"/>' +
@@ -180,10 +210,26 @@ const CROWN_OUTLINE = '<path d="' + CROWN_PATH + '" fill="none" stroke="currentC
   '<rect x="2.5" y="18.5" width="19" height="2.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/>';
 function crownIcon(inner, label) {
   const span = el('span', 'crown');
-  span.title = label;
+  span.dataset.tip = label;          // instant hover label (below), not a native title: that one is delayed
+  span.setAttribute('aria-label', label);
   span.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + inner + '</svg>';
   return span;
 }
+
+// Hover label for [data-tip] elements: one floating element on <body>, so the cards' overflow:hidden
+// can't clip it. Shown straight away, placed above the element.
+const hoverTip = el('div', 'hover-tip');
+document.body.appendChild(hoverTip);
+document.addEventListener('mouseover', (e) => {
+  const t = e.target.closest && e.target.closest('[data-tip]');
+  if (!t) { hoverTip.classList.remove('show'); return; }
+  hoverTip.textContent = t.dataset.tip;
+  const r = t.getBoundingClientRect();
+  hoverTip.style.left = (r.left + r.width / 2 + scrollX) + 'px';
+  hoverTip.style.top = (r.top + scrollY) + 'px';
+  hoverTip.classList.add('show');
+});
+window.addEventListener('scroll', () => hoverTip.classList.remove('show'), { passive: true });
 
 function buildCard(t) {
   const card = { el: el('div', 'team-card') };
@@ -278,6 +324,31 @@ function buildCard(t) {
   return card;
 }
 
+// Budget block. Hidden once FINISHED and for a full team. A broke team (#7) always shows the word
+// "Broke" (roster-derived, like the old headline); the money only with the budget setting on.
+// ms > 0 counts the money to its new value and slides the bar along with it.
+function paintBudget(card, ms) {
+  const { t, finished, showBudget } = card.budgetData;
+  const broke = !t.full && !!t.broke;
+  card.budget.style.display = (finished || t.full || (!broke && !showBudget)) ? 'none' : '';
+  card.budget.classList.toggle('broke', broke);
+  setText(card.budgetKey, broke ? 'Broke' : 'Budget');
+  if (!showBudget) { resetCount(card.budgetVal); card.budgetVal.textContent = ''; }
+  else {
+    const tail = broke ? ' <small>left</small>' : ' <small>/ ' + esc(t.teamBudget) + '</small>';
+    countTo(card.budgetVal, Number(t.leftOver) || 0, ms, (v) => '$' + v + tail, tail);
+  }
+  card.budgetTrack.style.display = broke ? 'none' : '';
+  const budgetFrac = t.teamBudget > 0 ? Math.max(0, Math.min(1, t.leftOver / t.teamBudget)) : 0;
+  card.budgetFill.style.transition = ms ?'width ' + ms + 'ms cubic-bezier(.3,0,.2,1)' : 'none';
+  card.budgetFill.style.width = (budgetFrac * 100) + '%';
+}
+function releaseBudget(card, ms) {
+  if (!card || !card.budgetHold) return;
+  card.budgetHold = false;
+  if (card.budgetData) paintBudget(card, ms);
+}
+
 function updateCard(card, t, faded, finished, showBudget) {
   card.el.classList.toggle('faded', !!faded);
 
@@ -303,18 +374,10 @@ function updateCard(card, t, faded, finished, showBudget) {
 
   setText(card.captainName, t.captain);
   setText(card.captainPrice, '$' + t.captainPrice);
-  // Budget block. Hidden once FINISHED and for a full team. A broke team (#7) always shows the word
-  // "Broke" (roster-derived, like the old headline); the money only with the budget setting on.
-  const broke = !t.full && !!t.broke;
-  card.budget.style.display = (finished || t.full || (!broke && !showBudget)) ? 'none' : '';
-  card.budget.classList.toggle('broke', broke);
-  setText(card.budgetKey, broke ? 'Broke' : 'Budget');
-  if (!showBudget) card.budgetVal.textContent = '';
-  else if (broke) card.budgetVal.innerHTML = '$' + esc(t.leftOver) + ' <small>left</small>';
-  else card.budgetVal.innerHTML = '$' + esc(t.leftOver) + ' <small>/ ' + esc(t.teamBudget) + '</small>';
-  card.budgetTrack.style.display = broke ? 'none' : '';
-  const budgetFrac = t.teamBudget > 0 ? Math.max(0, Math.min(1, t.leftOver / t.teamBudget)) : 0;
-  card.budgetFill.style.width = (budgetFrac * 100) + '%';
+  // Budget block. While the stage flies a sold card into this team, the block keeps its old look
+  // (budgetHold) and counts down once the card lands (see flySold -> releaseBudget).
+  card.budgetData = { t, finished, showBudget };
+  if (!card.budgetHold) paintBudget(card, 0);
   card.captainName.classList.toggle('leading', !!t.leading);   // current high bidder -> green name
   card.capRow.classList.toggle('leading', !!t.leading);        // ...and its crown
 
@@ -384,44 +447,36 @@ function rolePrefixMap() {
 /** The ROLES entry a player's free-text role maps to (first 3 letters), or null. */
 function roleOf(p) { return rolePrefixMap()[(p.role || '').toLowerCase().slice(0, 3)] || null; }
 
+/** One pool band: the meta block on the left (name, range, count, minimum, fill-up state), the chips on the right. */
 function addPoolCol(grid, spec) {
-  const col = el('div', 'pool-col');
-  const head = el('div', 'pool-col-head');
+  const col = el('div', 'pool-band');
+  const meta = el('div', 'pool-band-meta');
   if (spec.role) {
     const icon = el('div', 'pool-icon role-' + spec.role.key, spec.role.hasIcon ? '' : spec.role.label.slice(0, 3));
     icon.title = spec.role.label;
-    head.appendChild(icon);
-  } else if (spec.other) {
-    head.appendChild(el('div', 'pool-icon', 'Oth'));
+    meta.appendChild(icon);
   }
-  head.appendChild(el('span', 'pool-col-label', spec.label));
-  // Tier view: the recommended price range ("$25–$30", "$25+", "up to $30") is the headline next
-  // to the name; the enforced minimum sits on its own muted line underneath — a floor, not a price.
-  if (spec.range) head.appendChild(el('span', 'pool-col-range', spec.range));
-  const count = el('span', 'pool-col-count');
-  const wordy = spec.min != null;   // tier view: "12 players" left, the minimum right (under the price range)
-  if (wordy) {
-    head.classList.add('has-min');
-    const row = el('div', 'pool-col-minrow');
-    row.appendChild(count);
-    row.appendChild(el('span', 'pool-col-min', 'minimum $' + spec.min));
-    head.appendChild(row);
-  } else {
-    head.appendChild(count);
-  }
+  meta.appendChild(el('div', 'pool-band-label', spec.label));
+  // Tier view: the recommended price range ("$25–$30", "$25+", "up to $30") under the name; the
+  // enforced minimum sits on the muted line below, right of the count — a floor, not a price.
+  if (spec.range) meta.appendChild(el('div', 'pool-band-range', spec.range));
+  const row = el('div', 'pool-band-minrow');
+  const count = el('span', 'pool-band-count');
+  row.appendChild(count);
+  if (spec.min != null) row.appendChild(el('span', 'pool-band-min', 'min $' + spec.min));
+  meta.appendChild(row);
   if (spec.fill) {                       // fill-up round: base = any number, higher tiers = quota left
-    head.classList.add('has-min');
-    const line = el('span', 'pool-col-fill');
+    const line = el('div', 'pool-band-fill');
     if (spec.fill.kind === 'base') { line.appendChild(el('span', 'base-tag', 'BASE')); line.appendChild(document.createTextNode('any number of picks')); }
     else if (spec.fill.kind === 'quota') line.textContent = spec.fill.left + ' pick' + (spec.fill.left === 1 ? '' : 's') + ' left';
     else { line.textContent = 'not pickable in fill-up'; col.classList.add('locked'); }
-    head.appendChild(line);
+    meta.appendChild(line);
   }
-  col.appendChild(head);
-  const list = el('div', 'pool-list');
+  col.appendChild(meta);
+  const list = el('div', 'pool-chips');
   col.appendChild(list);
   grid.appendChild(col);
-  return (poolCols[spec.key] = { col: col, list: list, count: count, wordy: wordy });
+  return (poolCols[spec.key] = { col: col, list: list, count: count });
 }
 
 function hidePool() {
@@ -485,7 +540,16 @@ function renderPool(players, tiers, defaultMinBid, fill) {
       specs.push({ key: ROLES[i].key, label: ROLES[i].label, role: ROLES[i] });
     }
     if (buckets.other) specs.push({ key: 'other', label: 'Other', other: true });
+    // Inside a role: by tier (top tier first, untiered last), so the tier labels on the chips group.
+    // Stable, so within a tier the server's order stays.
+    const tierRank = {};
+    for (let i = 0; i < tiers.length; i++) tierRank[tiers[i].id] = i;
+    const rank = (p) => (p.tierId != null && p.tierId in tierRank ? tierRank[p.tierId] : tiers.length);
+    for (const key in buckets) buckets[key].sort((x, y) => rank(x) - rank(y));
   }
+  // Role view: each chip names its tier, short ("Legendary Tier" -> "Legendary").
+  const tierShort = {};
+  for (let i = 0; i < tiers.length; i++) tierShort[tiers[i].id] = String(tiers[i].name).replace(/\s+tier$/i, '') || tiers[i].name;
 
   // Rebuild the columns only when the set (or a tier's name/range/min) changes.
   const sig = mode + '|' + JSON.stringify(specs.map((s) => [s.key, s.label, s.range, s.min, s.fill]));
@@ -493,7 +557,6 @@ function renderPool(players, tiers, defaultMinBid, fill) {
     poolColsSig = sig;
     const grid = document.getElementById('pool');
     grid.textContent = '';
-    grid.classList.toggle('by-tier', mode === 'tier');   // wider columns in the tier view (board.css)
     poolCols = {};
     for (let i = 0; i < specs.length; i++) addPoolCol(grid, specs[i]);
   }
@@ -503,17 +566,13 @@ function renderPool(players, tiers, defaultMinBid, fill) {
     const list = buckets[key] || [];
     c.list.classList.toggle('is-empty', list.length === 0);
     c.col.classList.toggle('empty', list.length === 0);
-    if (!c.wordy) c.count.textContent = list.length || '';
-    else c.count.innerHTML = list.length ? list.length + ' <small>player' + (list.length === 1 ? '' : 's') + '</small>' : '';
+    c.count.innerHTML = '<b>' + list.length + '</b> player' + (list.length === 1 ? '' : 's');
     c.list.textContent = '';
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
       const row = el('div', 'pool-player');
       if (fu && !fillEligible(fu, p)) row.classList.add('locked');
-      if (mode === 'tier') {
-        row.classList.add('with-icon');
-        row.appendChild(miniRoleIcon(roleOf(p)));
-      }
+      row.appendChild(miniRoleIcon(roleOf(p)));
       row.appendChild(el('span', 'pool-player-name', p.name));
       if (p.image) {                       // has a player card (#8): dot + click to open it
         row.classList.add('has-card');
@@ -523,12 +582,13 @@ function renderPool(players, tiers, defaultMinBid, fill) {
         row.appendChild(el('span', 'card-dot'));
         row._card = p;
       }
+      if (mode === 'role' && tierShort[p.tierId]) row.appendChild(el('span', 'pool-chip-tier', tierShort[p.tierId]));
       c.list.appendChild(row);
     }
   }
 
   const countEl = document.getElementById('pool-count');
-  if (countEl) countEl.textContent = players.length + ' available';
+  if (countEl) countEl.textContent = String(players.length);
   document.getElementById('pool-section').style.display = '';
 }
 
@@ -646,7 +706,7 @@ function renderFill(fill) {
     const nm = el('span', 'fill-name', order[i].name);
     nm.title = order[i].name;
     b.appendChild(nm);
-    b.appendChild(el('span', 'fill-slots', order[i].slots + ' slot' + (order[i].slots === 1 ? '' : 's')));
+    b.appendChild(el('span', 'fill-slots', order[i].slots + ' empty slot' + (order[i].slots === 1 ? '' : 's')));
     stack.appendChild(b);
   }
   scene.appendChild(stack);
@@ -667,13 +727,7 @@ function renderFill(fill) {
   if (order.length) {
     const cap = el('div', 'fill-caption');
     cap.appendChild(el('span', null, '↑ top picks first'));
-    cap.appendChild(el('span', null, 'bottom picks last'));
     scene.appendChild(cap);
-  }
-  if (done.length) {
-    const d = el('div', 'fill-done', 'done: ');
-    for (let i = 0; i < done.length; i++) d.appendChild(el('s', null, done[i]));
-    scene.appendChild(d);
   }
   // A captain newly pushed on top (just went broke) drops onto the stack.
   const top = order[0] ? order[0].name : '';

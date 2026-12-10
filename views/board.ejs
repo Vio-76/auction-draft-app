@@ -15,17 +15,15 @@
 <body data-theme="<%= theme %>">
   <div class="board-shell">
     <div class="board-head">
-      <div>
-        <div class="board-eyebrow">Auction Draft</div>
-        <h1 class="board-title">Teams</h1>
-      </div>
-      <div class="board-sub" id="board-sub"></div>
+      <h1 class="board-title">Auction Draft</h1>
     </div>
 
     <%- include('partials/info-panel', { infoSections: infoSections, links: [] }) %>
 
     <!-- Stage (stage.js): the live scene. Curtain, pedestal, candle countdown; one scene shows at a time. -->
-    <section class="stage closed" id="stage" data-scene="pre" aria-live="polite">
+    <section class="board-sec first">
+    <div class="sec-head"><h2 class="sec-title">Stage</h2><span class="sec-sub" id="stage-phase"></span><span class="sec-rule"></span></div>
+    <div class="stage closed" id="stage" data-scene="pre" aria-live="polite">
       <div class="stage-top">
         <div class="stage-drapes" id="stage-drapes"></div>
         <div class="stage-front"><div class="stage-drape l"></div><div class="stage-drape r"></div><div class="stage-valance" id="stage-valance"></div></div>
@@ -66,6 +64,7 @@
             </div>
             <div class="st-bid"><div class="st-amount" id="bid-amount"></div><div class="st-leader" id="bid-leader"></div></div>
           </div>
+          <div class="ladder col3" id="bid-ladder"><div class="st-label">Bids</div><ol id="bid-list"></ol></div>
         </div>
 
         <div class="scene" data-scene="sold">
@@ -87,37 +86,39 @@
         </div>
       </div>
       <div class="stage-apron" id="stage-apron" aria-hidden="true"></div>
-      <div class="stage-floor"></div>
+      <!-- Paddles: one per team behind a rail with the captain names; the height tells the state. -->
+      <div class="paddles" id="paddles"></div>
+    </div>
     </section>
 
-    <div class="team-grid" id="board"></div>
+    <section class="board-sec">
+      <div class="sec-head"><h2 class="sec-title">Teams</h2><span class="sec-sub" id="team-count"></span><span class="sec-rule"></span></div>
+      <div class="team-grid" id="board"></div>
+    </section>
 
-    <div class="pool-section" id="pool-section" style="display:none">
-      <div class="pool-head">
-        <h2 class="pool-title">Available Players</h2>
-        <span class="pool-count" id="pool-count"></span>
+    <section class="board-sec pool-section" id="pool-section" style="display:none">
+      <div class="sec-head">
+        <h2 class="sec-title">Available Players</h2>
+        <span class="sec-sub" id="pool-count"></span>
         <div class="pool-switch" id="pool-switch" role="group" aria-label="Group available players by" style="display:none">
           <button type="button" data-mode="tier" aria-pressed="true">Tier</button>
           <button type="button" data-mode="role" aria-pressed="false">Role</button>
         </div>
+        <span class="sec-rule"></span>
       </div>
-      <div class="pool-grid" id="pool"></div>
-    </div>
+      <!-- One horizontal band per tier (or role): name/range/count on the left, the players as chips. -->
+      <div class="pool-bands" id="pool"></div>
+    </section>
 
     <div class="order-row">
       <div class="turn-section" id="turn-section" style="display:none">
-        <div class="turn-head">
-          <h2 class="turn-title">Opening Bid Order</h2>
-        </div>
+        <div class="sec-head"><h2 class="sec-title">Opening Bid Order</h2><span class="sec-rule"></span></div>
         <div class="turn-rail" id="turn-rail"></div>
       </div>
 
       <!-- Fill-up order (#7): a stack of broke captains, last to go broke on top (picks first). -->
       <div class="fill-section" id="fill-section" style="display:none">
-        <div class="turn-head">
-          <h2 class="turn-title">Fill-up Order</h2>
-          <span class="turn-badge" id="fill-badge"></span>
-        </div>
+        <div class="sec-head"><h2 class="sec-title">Broke Teams</h2><span class="sec-sub" id="fill-badge"></span><span class="sec-rule"></span></div>
         <div class="fill-scene" id="fill-scene"></div>
       </div>
     </div>

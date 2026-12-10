@@ -17,6 +17,9 @@ const state = {
   captains: [],   // { id, name, code, price, seat } — kept sorted by seat
   players: [],    // { id, name, role, status, captainId, price, discord, soldSeq, image, tierId, coCaptain }
   auction: { currentPlayerId: null, highestBid: 0, byCaptainId: null },
+  // Every bid on the most recently opened player (board paddles + bid list), oldest first. Reset by
+  // the next opening bid, NOT by the sale, so the sold scene can still show who bid what.
+  bidLog: { playerId: null, bids: [] },   // bids: [{ captainId, bid }]
   // Ephemeral clocks (were Apps Script script properties) — never persisted.
   // pausedRemaining: snapshot of the countdown when the admin pauses (display only).
   // lastOpening: snapshot of the most recent opening bid (for the timed announcement banner).
@@ -66,8 +69,13 @@ function load() {
   state.players = db.prepare('SELECT id, name, role, status, captain_id AS captainId, price, discord, sold_seq AS soldSeq, image, tier_id AS tierId, co_captain AS coCaptain FROM players ORDER BY id').all()
     .map((p) => ({ ...p, coCaptain: !!p.coCaptain }));
 
-  const a = db.prepare('SELECT current_player_id AS currentPlayerId, highest_bid AS highestBid, by_captain_id AS byCaptainId FROM auction WHERE id = 1').get();
-  state.auction = a || { currentPlayerId: null, highestBid: 0, byCaptainId: null };
+  const a = db.prepare('SELECT current_player_id AS currentPlayerId, highest_bid AS highestBid, by_captain_id AS byCaptainId, bid_log AS bidLog FROM auction WHERE id = 1').get();
+  state.auction = a ? { currentPlayerId: a.currentPlayerId, highestBid: a.highestBid, byCaptainId: a.byCaptainId } : { currentPlayerId: null, highestBid: 0, byCaptainId: null };
+  state.bidLog = { playerId: null, bids: [] };
+  try {
+    const log = a && a.bidLog ? JSON.parse(a.bidLog) : null;
+    if (log && Array.isArray(log.bids)) state.bidLog = { playerId: log.playerId ?? null, bids: log.bids };
+  } catch { /* bad row: start empty */ }
 
   return state;
 }
@@ -100,8 +108,8 @@ function persistPlayers() {
 }
 
 function persistAuction() {
-  db.prepare('UPDATE auction SET current_player_id = ?, highest_bid = ?, by_captain_id = ? WHERE id = 1')
-    .run(state.auction.currentPlayerId ?? null, state.auction.highestBid, state.auction.byCaptainId ?? null);
+  db.prepare('UPDATE auction SET current_player_id = ?, highest_bid = ?, by_captain_id = ?, bid_log = ? WHERE id = 1')
+    .run(state.auction.currentPlayerId ?? null, state.auction.highestBid, state.auction.byCaptainId ?? null, JSON.stringify(state.bidLog));
 }
 
 /** Persist everything (used after multi-table mutations like reset/import). */

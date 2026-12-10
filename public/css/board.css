@@ -26,19 +26,28 @@
     /* ===========================================================
        BOARD LAYOUT (token-driven)
        =========================================================== */
-    .board-shell { position:relative; z-index:1; max-width:1440px; margin:0 auto; padding:30px 22px 56px; }
+    /* One page column for every section (stage, teams, pool, orders). 2160px holds 8 team cards at
+       their 250px maximum, so on a 1440p screen the stage and pool line up with the 8 + 8 team grid. */
+    .board-shell { position:relative; z-index:1; max-width:2160px; margin:0 auto; padding:30px 22px 56px; }
 
-    .board-head { margin:0 0 22px; display:flex; align-items:baseline; gap:16px; flex-wrap:wrap;
-      padding-bottom:18px; border-bottom:1px solid var(--line); }
-    .board-eyebrow {
-      font-family:var(--font-display); font-weight:500; font-size:12px;
-      letter-spacing:.32em; text-transform:uppercase; color:var(--accent);
-    }
+    .board-head { margin:0 0 18px; }
     .board-title {
       font-family:var(--font-display); font-weight:var(--display-weight); font-size:34px; line-height:1;
       letter-spacing:var(--display-spacing); text-transform:var(--display-transform); margin:0;
     }
-    .board-sub { font-size:13px; color:var(--muted); margin-left:auto; font-family:var(--font-mono); }
+
+    /* Section header, the same for every section: title, a small muted note (phase, count, badge),
+       a rule line to the right edge. The pool's Tier/Role switch sits between note and rule. */
+    .board-sec { margin-top:44px; }
+    .board-sec.first { margin-top:0; }
+    .sec-head { display:flex; align-items:baseline; gap:14px; margin:0 0 18px; flex-wrap:wrap; }
+    .sec-title {
+      font-family:var(--font-display); font-weight:var(--display-weight); font-size:30px; line-height:1;
+      letter-spacing:var(--display-spacing); text-transform:var(--display-transform); margin:0;
+    }
+    .sec-sub { font-family:var(--font-mono); font-size:14px; color:var(--muted); }
+    .sec-sub:empty { display:none; }
+    .sec-rule { flex:1 1 40px; align-self:center; height:1px; background:var(--line-strong); }
 
     /* Team cards in balanced rows: board.js (layoutTeams) picks the column count from the number
        of teams — the fewest rows at a 215px minimum card, then just enough columns to fill them
@@ -61,12 +70,6 @@
     .turn-flag.show { opacity:1; visibility:visible; }
     .turn-flag svg { width:18px; height:14px; transition:transform .3s ease; }
     .turn-flag.left svg { transform:scaleX(-1); }   /* snake going back up */
-    /* Only the team grid breaks out of the 1440px shell on wide screens: it spans the full
-       viewport minus a 22px gutter (same as the shell's side padding), so more teams fit per
-       row. Header, live band, pool and turn order stay at the shell width. */
-    @media (min-width:1440px) {
-      .team-grid { margin-inline:calc(720px - 50vw); }
-    }
 
     .team-card {
       position:relative; overflow:hidden;
@@ -154,6 +157,14 @@
        the captain colour and turn green with the names when the team is leading. */
     .crown { display:inline-block; width:17px; height:17px; margin-right:6px; vertical-align:-2px; color:var(--accent); }
     .crown svg { display:block; width:100%; height:100%; }
+    /* Instant hover label for [data-tip] (board.js): small dark chip above the element. */
+    .hover-tip {
+      position:absolute; z-index:200; pointer-events:none; white-space:nowrap;
+      transform:translate(-50%, calc(-100% - 6px)); padding:4px 9px; border-radius:6px;
+      background:#1d282e; color:#f2f5f3; font-family:var(--font-mono); font-size:12px; line-height:1.3;
+      box-shadow:0 4px 12px rgba(0,0,0,.25); opacity:0; visibility:hidden;
+    }
+    .hover-tip.show { opacity:1; visibility:visible; }
     .roster-row.leading .crown { color:var(--leader); }
     /* Co-captain: a player slot drawn in the captain's name style, directly under the captain.
        The captain/co-captain divider is lighter; the strong divider moves below the pair. */
@@ -209,48 +220,50 @@
       background:var(--surface); border:1px dashed var(--line-strong); border-radius:var(--radius); font-size:16px;
     }
 
-    /* ----- Available players (open pool), grouped by role, below the team cards ----- */
-    .pool-section { margin-top:40px; padding-top:24px; border-top:1px solid var(--line); }
-    .pool-head { display:flex; align-items:baseline; gap:14px; margin:0 0 18px; }
-    .pool-title {
-      font-family:var(--font-display); font-weight:var(--display-weight); font-size:24px; line-height:1;
-      letter-spacing:var(--display-spacing); text-transform:var(--display-transform); margin:0;
+    /* ----- Available players (open pool): one horizontal band per tier (or per role) -----
+       Left: the band's name, price range, player count and minimum bid. Right: the players as
+       chips that wrap, so a long tier is just a line or two taller than a short one. */
+    .pool-bands {
+      display:flex; flex-direction:column; overflow:hidden;
+      background:var(--card); border:var(--card-border); border-radius:var(--radius); box-shadow:var(--shadow);
     }
-    .pool-count { font-family:var(--font-mono); font-size:13px; color:var(--muted); }
-
-    .pool-grid {
-      display:grid; gap:16px;
-      grid-template-columns:repeat(auto-fill, minmax(160px, 1fr));
+    .pool-band { display:grid; grid-template-columns:260px 1fr; border-bottom:1px solid var(--line); }
+    .pool-band:last-child { border-bottom:none; }
+    .pool-band-meta {
+      display:flex; flex-direction:column; gap:6px; padding:20px 22px;
+      background:var(--surface); border-right:1px solid var(--line);
     }
-    .pool-col {
-      background:var(--card); border:var(--card-border); border-radius:var(--radius);
-      padding:14px 14px 12px; box-shadow:var(--shadow);
+    .pool-band-label {
+      font-family:var(--font-display); font-weight:var(--display-weight); font-size:25px; line-height:1;
+      letter-spacing:var(--display-spacing); text-transform:var(--display-transform); color:var(--ink);
     }
-    /* Tier view: wider columns (almost team-card width) — fewer columns, longer names + role icons. */
-    .pool-grid.by-tier { grid-template-columns:repeat(auto-fill, minmax(min(230px, 100%), 1fr)); }
-    .pool-col.empty { opacity:.4; }
-    .pool-col-head {
-      display:flex; align-items:center; gap:9px; margin-bottom:10px;
-      padding-bottom:9px; border-bottom:1px solid var(--line);
-    }
-    /* Reuse the per-role .role-<key> background-image classes, but full-color (the .role base
-       class is intentionally dimmed/grayscale, so we use our own base here). */
+    /* Role view: the role's icon above its name, full colour. */
     .pool-icon {
-      width:26px; height:26px; flex-shrink:0; border-radius:var(--control-radius);
-      background-size:64% 64%; background-repeat:no-repeat; background-position:center;
-      background-color:var(--positive-soft); border:1px solid var(--positive-border);
+      width:34px; height:34px; flex-shrink:0;
+      background-size:contain; background-repeat:no-repeat; background-position:center;
       display:flex; align-items:center; justify-content:center;
-      font-family:var(--font-mono); font-size:10px; font-weight:700; color:var(--accent-ink);
+      font-family:var(--font-mono); font-size:11px; font-weight:700; color:var(--muted);
     }
-    .pool-col-label {
-      font-family:var(--font-display); font-weight:700; font-size:13px; letter-spacing:.04em;
-      text-transform:uppercase; color:var(--ink);
+    .pool-band-range { font-family:var(--font-mono); font-weight:700; font-size:18px; color:var(--accent); overflow-wrap:anywhere; }
+    .pool-band-minrow { display:flex; align-items:baseline; justify-content:space-between; gap:8px; font-family:var(--font-mono); font-size:13px; color:var(--muted); }
+    .pool-band-count b { color:var(--ink); }
+    .pool-band.empty .pool-band-meta { opacity:.5; }
+    .pool-chips { display:flex; flex-wrap:wrap; align-content:flex-start; gap:10px; padding:18px 22px; min-width:0; }
+    .pool-chips.is-empty { align-items:center; }
+    .pool-chips.is-empty::after { content:"none left"; font-family:var(--font-mono); font-size:14px; color:var(--muted); }
+    .pool-player {
+      display:inline-flex; align-items:center; gap:8px; height:38px; padding:0 14px 0 10px; max-width:100%;
+      border-radius:999px; background:var(--surface-2); border:1px solid var(--line-strong);
+      font-size:17px; font-weight:500; white-space:nowrap;
     }
-    .pool-col-count { font-family:var(--font-mono); font-size:12px; color:var(--muted); margin-left:auto; }
-    .pool-list { display:flex; flex-direction:column; gap:1px; }
-    .pool-player { font-size:14px; padding:5px 0; border-bottom:1px solid var(--line); word-break:break-word; }
-    .pool-player:last-child { border-bottom:none; }
-    .pool-list.is-empty::after { content:"—"; color:var(--muted); font-size:14px; padding:5px 0; }
+    .pool-player-name { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+    /* Role view: the player's tier after the name, small. */
+    .pool-chip-tier { font-family:var(--font-mono); font-size:12px; color:var(--muted); }
+    @media (max-width:699px) {
+      .pool-band { grid-template-columns:1fr; }
+      .pool-band-meta { border-right:none; border-bottom:1px solid var(--line); padding:14px 16px; }
+      .pool-chips { padding:14px 16px; }
+    }
 
     /* Role/Tier switch (segmented pill) in the pool header — only shown when tiers exist. */
     .pool-switch {
@@ -267,22 +280,8 @@
     .pool-switch button[aria-pressed="true"] { background:var(--accent); color:var(--accent-ink); }
     .pool-switch button:focus-visible { outline:none; box-shadow:var(--focus-ring); }
 
-    /* Tier view: the tier's minimum opening bid ("min $30") beside its name, and a small role icon before each player. */
-    /* Tier header: "MASTER  20-30$  4" on line 1 (range = recommended price, accent), then
-       "(minimum $15)" on its own muted line 2 — the enforced floor, not the expected price. */
-    .pool-col-head.has-min { flex-wrap:wrap; row-gap:3px; }
-    .pool-col-range { margin-left:auto; text-align:right; font-family:var(--font-mono); font-weight:700; font-size:13px; color:var(--accent); min-width:0; overflow-wrap:anywhere; }
-    .pool-col-min { flex-basis:100%; font-family:var(--font-mono); font-size:12px; color:var(--muted); }
-    /* Tier view: "12 players" on the left, the minimum on the right (under the price range). */
-    .pool-col-minrow { flex-basis:100%; display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
-    .pool-col-minrow .pool-col-min { flex-basis:auto; }
-    .pool-col-minrow .pool-col-count { margin-left:0; font-weight:700; color:var(--ink); white-space:nowrap; }
-    .pool-col-minrow .pool-col-min { margin-left:auto; text-align:right; }
-    .pool-col-minrow .pool-col-count small { font-weight:500; font-size:11px; color:var(--muted); }
-    .pool-player.with-icon { display:flex; align-items:center; gap:7px; }
-    .pool-player-name { min-width:0; }
     .pool-mini-icon {
-      width:16px; height:16px; flex-shrink:0; border-radius:4px;
+      width:20px; height:20px; flex-shrink:0; border-radius:4px;
       background-size:80% 80%; background-repeat:no-repeat; background-position:center;
       display:inline-flex; align-items:center; justify-content:center;
       font-family:var(--font-mono); font-size:9px; font-weight:700; color:var(--muted);
@@ -290,9 +289,9 @@
     .pool-mini-none { visibility:hidden; }
     /* Pool names with a player card (#8): a small accent dot after the name; hover underlines the
        name like a link; click opens the card. */
-    .pool-player.has-card { cursor:pointer; display:flex; align-items:center; gap:7px; }
+    .pool-player.has-card { cursor:pointer; }
     .pool-player.has-card:hover .pool-player-name { color:var(--accent); text-decoration:underline; text-underline-offset:3px; }
-    .pool-player.has-card:focus-visible { outline:none; box-shadow:var(--focus-ring); border-radius:4px; }
+    .pool-player.has-card:focus-visible { outline:none; box-shadow:var(--focus-ring); }
     .card-dot {
       width:6px; height:6px; flex-shrink:0; border-radius:50%; background:var(--accent);
     }
@@ -317,12 +316,6 @@
 
     /* ----- Turn-order rail, below the pool: captains in seat order, current one marked ----- */
     .turn-section { margin-top:40px; padding-top:24px; border-top:1px solid var(--line); }
-    .turn-head { display:flex; align-items:baseline; gap:14px; margin:0 0 18px; }
-    .turn-title {
-      font-family:var(--font-display); font-weight:var(--display-weight); font-size:24px; line-height:1;
-      letter-spacing:var(--display-spacing); text-transform:var(--display-transform); margin:0;
-    }
-    .turn-badge { font-family:var(--font-mono); font-size:13px; color:var(--muted); }
 
     /* One connected bar: captains share dividers rather than floating as separate buttons. */
     .turn-rail {
@@ -352,32 +345,23 @@
     .turn-coin svg { display:block; width:100%; height:100%; }
     .turn-chip.broke .turn-coin { display:block; }
 
-    /* Wide screens: center the sections below the team grid to match its centered block.
-       Pool columns keep their old ~160px width (230px in the tier view) (auto-fit collapses the unused columns so the
-       role columns sit in the middle); the turn bar shrinks to its content and centers, and a
-       wrapped second line is centered too. Below 1440px nothing changes. */
-    @media (min-width:1440px) {
-      .pool-head, .turn-head { justify-content:center; }
-      .pool-grid { grid-template-columns:repeat(auto-fit, 160px); justify-content:center; }
-      .pool-grid.by-tier { grid-template-columns:repeat(auto-fit, 230px); }
-      .turn-rail { display:flex; width:fit-content; margin-inline:auto; justify-content:center; }
-    }
     .turn-chip.full .turn-name { text-decoration:line-through; }
     /* Fill-up round: the opening order is not in use — dim it. */
     .turn-rail.idle { opacity:.5; }
 
-    /* ----- Opening order + fill-up stack side by side (stacks below on narrow screens) ----- */
-    .order-row { display:flex; flex-wrap:wrap; align-items:flex-end; gap:0 40px; }
-    .order-row > .turn-section { flex:1 1 420px; min-width:0; }
-    .order-row > .fill-section { flex:0 1 300px; }
-    .fill-section { margin-top:40px; padding-top:24px; border-top:1px solid var(--line); }
+    /* ----- Opening order, then the fill-up stack on its own full-width row (header left like the
+       other sections, the stack centred on the page). Either may be hidden. ----- */
+    .order-row { display:flex; flex-wrap:wrap; gap:44px 40px; margin-top:44px; }
+    .order-row > .turn-section { flex:1 1 100%; min-width:0; }
+    .order-row > .fill-section { flex:1 1 100%; min-width:0; }
+    .fill-section .fill-scene { margin-inline:auto; }
 
     /* ----- Fill-up stack (#7): solid blocks resting on each other on a ground line, hand-stacked
        (small offsets + tilts). Top block picks first; during the fill-up round it's the picker. ----- */
-    .fill-scene { position:relative; width:260px; max-width:100%; padding-top:20px; }
+    .fill-scene { position:relative; width:340px; max-width:100%; padding-top:20px; }
     .fill-stack { display:flex; flex-direction:column; align-items:center; }
     .fill-block {
-      position:relative; width:220px; max-width:100%; height:44px; margin-top:-2px; padding:0 12px;
+      position:relative; width:300px; max-width:100%; height:44px; margin-top:-2px; padding:0 12px;
       display:flex; align-items:center; gap:8px; border-radius:3px;
       background:linear-gradient(180deg, var(--surface-2), var(--surface)); border:2px solid var(--accent);
     }
@@ -396,25 +380,22 @@
       font:700 10px var(--font-mono); letter-spacing:.1em; color:var(--accent); }
     .fill-tie { position:absolute; right:-14px; width:12px; border:2px solid var(--muted); border-left:none; border-radius:0 4px 4px 0; }
     .fill-tie span { position:absolute; left:16px; top:50%; transform:translateY(-50%); white-space:nowrap; font:11px var(--font-mono); color:var(--muted); }
-    .fill-ground { position:relative; height:10px; width:250px; max-width:100%; border-top:3px solid var(--accent); }
+    .fill-ground { position:relative; height:10px; width:330px; max-width:100%; border-top:3px solid var(--accent); }
     .fill-ground::after { content:""; position:absolute; left:0; right:0; top:3px; height:7px;
       background:repeating-linear-gradient(-45deg, transparent 0 5px, var(--line-strong) 5px 6px); }
-    .fill-caption { display:flex; justify-content:space-between; width:250px; max-width:100%; margin-top:8px; font:11px var(--font-mono); color:var(--muted); }
-    .fill-done { margin-top:10px; font-size:12px; color:var(--muted); }
-    .fill-done s { margin-right:6px; }
+    .fill-caption { display:flex; justify-content:center; width:330px; max-width:100%; margin-top:8px; font:11px var(--font-mono); color:var(--muted); }
     @keyframes fillDrop { 0% { translate:0 -80px; opacity:0; } 70% { translate:0 4px; opacity:1; } 100% { translate:0 0; } }
     .fill-block.dropping { animation:fillDrop .45s cubic-bezier(.3,.9,.4,1.1) both; }
-    @media (prefers-reduced-motion: reduce) { .fill-block.dropping { animation:none; } }
 
     /* Fill-up phase tag (waiting band + sold banner "Pick") */
     .fu-tag { display:inline-block; font:700 11px var(--font-mono); letter-spacing:.1em; color:var(--accent-ink);
       background:var(--accent); padding:3px 8px; border-radius:5px; margin-right:10px; vertical-align:2px; }
 
     /* Pool during the fill-up round: what can still be picked */
-    .pool-col-fill { flex-basis:100%; font:700 12px var(--font-mono); color:var(--accent); }
-    .pool-col-fill .base-tag { font:700 10px var(--font-mono); letter-spacing:.06em; color:var(--accent-ink); background:var(--positive); padding:1px 6px; border-radius:4px; margin-right:6px; }
-    .pool-col.locked { opacity:.38; }
-    .pool-col.locked .pool-col-fill { color:var(--muted); font-weight:500; }
+    .pool-band-fill { font:700 13px var(--font-mono); color:var(--accent); }
+    .pool-band-fill .base-tag { font:700 10px var(--font-mono); letter-spacing:.06em; color:var(--accent-ink); background:var(--positive); padding:1px 6px; border-radius:4px; margin-right:6px; }
+    .pool-band.locked { opacity:.38; }
+    .pool-band.locked .pool-band-fill { color:var(--muted); font-weight:500; }
     .pool-player.locked { opacity:.38; }
 
     /* Fan-project disclaimer at the very bottom of the board. Extra bottom padding keeps it clear
@@ -437,7 +418,7 @@
       --stage-bg:#34454c; --stage-ink:#f2faf6; --stage-muted:#a9c2bb;
       --stage-accent:var(--flag-bg, var(--accent)); --stage-accent-ink:var(--flag-ink, var(--accent-ink));
       --stage-leader:#8fe0a8; --stage-over:#ff8a7e; --stage-pad:136px;
-      position:relative; margin:0 0 26px; border-radius:var(--radius); overflow:hidden;
+      position:relative; margin:0; border-radius:var(--radius); overflow:hidden;
       background:radial-gradient(90% 120% at 50% -30%, #4f6a74 0%, var(--stage-bg) 55%, #26333a 100%);
       color:var(--stage-ink); box-shadow:var(--shadow);
     }
@@ -540,7 +521,77 @@
     .stage-apron svg { position:absolute; left:0; top:0; width:100%; height:100%; overflow:visible; }
     .stage-apron .flights span { position:absolute; width:8px; height:4px; margin-left:-4px; border-radius:4px 4px 1px 1px; background:#eafff2;
       box-shadow:0 -2px 8px 2px rgba(214,255,230,.45); }
-    .stage-floor { height:30px; background:linear-gradient(180deg, rgba(0,0,0,.10), rgba(0,0,0,.28)); }
+    /* bid list: the last 3 bids beside the pedestal, newest on top; older ones slide down and fade */
+    .stage .ladder { justify-self:start; width:min(360px,100%); display:flex; flex-direction:column; justify-content:center; }
+    .stage .ladder.empty { visibility:hidden; }
+    .stage .ladder ol { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:5px; min-height:118px; }
+    .stage .ladder li { --from:0; --o:1; display:flex; align-items:center; gap:10px; padding:6px 12px; border-radius:7px; background:rgba(255,255,255,.05);
+      font:14px var(--font-body); color:var(--stage-ink); opacity:var(--o); animation:rung .35s ease both; min-width:0; }
+    .stage .ladder li:nth-child(2) { --from:1; --o:.6; } .stage .ladder li:nth-child(3) { --from:.6; --o:.32; }
+    .stage .ladder li .nm { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .stage .ladder li .nm small { color:var(--stage-muted); font-size:1em; }
+    .stage .ladder li .lg { width:22px; height:22px; border-radius:50%; overflow:hidden; background:#dcebe4; flex:none; display:grid; place-items:center;
+      font:700 9px var(--font-mono); color:#26333a; }
+    .stage .ladder li .lg img { width:100%; height:100%; object-fit:cover; display:block; }
+    .stage .ladder li .amt { margin-left:auto; font:700 14px var(--font-mono); }
+    .stage .ladder li:first-child { background:color-mix(in srgb, var(--stage-leader) 16%, transparent); box-shadow:inset 3px 0 0 var(--stage-leader); }
+    .stage .ladder li:first-child .amt { color:var(--stage-leader); font-size:16px; }
+    .stage.over .ladder li:first-child .amt { color:var(--stage-over); }
+    @keyframes rung { from { opacity:var(--from); transform:translateY(-100%); } }
+
+    /* paddles: one per team, standing behind a rail with the captain names. Height = state:
+       resting behind the rail · leading (raised, leader green) · outbid (halfway, last bid on a tag) ·
+       priced out (grey, as deep as full/broke) · full / broke (grey, FULL/BROKE tag) · choosing (halfway, green) */
+    .paddles { position:relative; display:flex; padding:0 24px; background:linear-gradient(180deg, rgba(0,0,0,.10), rgba(0,0,0,.28));
+      box-shadow:inset 0 18px 18px -12px rgba(0,0,0,.55); }
+    .pad { flex:1 1 0; min-width:0; }
+    .pad .lane { position:relative; height:122px; overflow:hidden; }
+    .pad .pd { position:absolute; left:50%; top:0; width:72px; height:150px; margin-left:-36px; transform:translateY(50px);
+      transition:transform .45s cubic-bezier(.3,0,.2,1); }
+    .pad .pd svg { position:absolute; inset:0; width:72px; height:150px; filter:drop-shadow(0 4px 6px rgba(0,0,0,.35)); }
+    .pad .grip { fill:#b7cdc4; transition:fill .3s; }
+    .pad .head { fill:#f2faf6; transition:fill .3s; }
+    .pad .face { position:absolute; left:8px; top:6px; width:56px; height:56px; border-radius:50%; overflow:hidden; display:grid; place-items:center;
+      background:#dcebe4; color:#34454c; transition:opacity .3s, filter .3s; }
+    .pad .face img { width:100%; height:100%; object-fit:cover; display:block; }
+    .pad .face.txt { left:3px; width:66px; background:none; }   /* no logo: the team or captain name across the head */
+    .pad .tname { font-family:var(--font-body); font-weight:700; line-height:1.1; text-align:center; max-width:56px;
+      display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; }
+    .pad .bidno { position:absolute; left:50%; top:53px; transform:translateX(-50%); padding:4px 8px; border-radius:6px; background:#f2faf6;
+      box-shadow:0 1px 4px rgba(0,0,0,.45); font:700 14px/1 var(--font-mono); color:#26333a; white-space:nowrap; opacity:0; transition:opacity .25s; }
+    .pad .state { position:absolute; left:50%; top:4px; transform:translateX(-50%); padding:4px 7px; border-radius:5px; background:#1d282e;
+      font:700 11px/1 var(--font-mono); letter-spacing:.06em; color:#e4efea; white-space:nowrap; opacity:0; }
+    .pad.turn .pd { transform:translateY(36px); }
+    .pad.past .pd { transform:translateY(19px); }   /* outbid: 3/4 of the leader's rise above idle (41px) */
+    .pad.lead .pd { transform:translateY(9px); }
+    .pad.bid .bidno { opacity:1; }
+    .pad.lead .head, .pad.turn .head { fill:var(--stage-leader); }
+    .pad.lead .grip, .pad.turn .grip { fill:color-mix(in srgb, var(--stage-leader) 72%, #1d282e); }
+    .pad.lead .bidno { background:var(--stage-leader); color:#174a2b; }
+    .stage.over .pad.lead .bidno { background:var(--stage-over); color:#4a1712; }
+    /* Heights, top to bottom: leading 9 · outbid 19 · choosing 36 · idle 50 (the whole head above the rail)
+       · priced out 63 · full / broke 76. */
+    /* priced out: grey, between idle and full/broke (it can still bid on the next player), PRICED OUT
+       on the top edge like FULL/BROKE; one that had bid on this player keeps its halfway height + bid */
+    .pad.out:not(.past) .pd { transform:translateY(63px); }
+    .pad.out .head { fill:#8fa19f; } .pad.out .grip { fill:#6b7d7c; }
+    .pad.out .face { filter:grayscale(1); opacity:.5; }
+    .pad.out .face.txt { visibility:hidden; }
+    .pad.out .bidno { background:#b4c2bf; }
+    .pad.out .state { opacity:1; }
+    /* full / broke: sunk below every other paddle, FULL/BROKE on the top edge of the head; a logo
+       still shows (grey) under the tag, a text face is hidden (the captain's name is on the rail) */
+    .pad.gone .pd { transform:translateY(76px); }
+    .pad.gone .head { fill:#5d6f72; } .pad.gone .grip { fill:#4c5d60; }
+    .pad.gone .face { background:#7d8f90; color:#e4efea; }
+    .pad.gone .face.txt { visibility:hidden; }
+    .pad.gone .face img { filter:grayscale(1) contrast(.6) brightness(.85); }
+    .pad.gone .state { opacity:1; }
+    .pad .rail { position:relative; padding:8px 4px 9px; text-align:center; font:12px var(--font-mono); color:#cfe0da; background:#1d282e;
+      border-top:2px solid #52686f; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; transition:color .3s; }
+    .pad:first-child .rail { margin-left:-24px; padding-left:28px; } .pad:last-child .rail { margin-right:-24px; padding-right:28px; }
+    .pad.lead .rail, .pad.turn .rail { color:var(--stage-leader); font-weight:700; }
+    .pad.out .rail, .pad.gone .rail { color:#7f9691; }
 
     /* candle: the countdown (AUTO sell window, opening window); seconds ride beside the flame */
     .stage-candle { position:absolute; right:calc(var(--stage-pad) + 14px); bottom:6px; width:44px; height:170px; z-index:4; pointer-events:none;
@@ -572,11 +623,6 @@
     .team-card.pulse { animation:cardPulse .7s ease; }
     @keyframes cardPulse { 0% { box-shadow:var(--shadow), 0 0 0 0 var(--accent-border); } 100% { box-shadow:var(--shadow), 0 0 0 14px transparent; } }
 
-    @media (prefers-reduced-motion: reduce) {
-      .stage .scene, .stage-drape, .stage-plinth .item { transition:none; }
-      .stage-candle .flame, .stage-candle.urgent .secs, .stage [data-scene=sold].on .sold-stamp { animation:none; }
-    }
-
     /* narrow screens: a simplified stage — no side drapes, the active scene stacked above a smaller
        pedestal, the up-next column hidden; the candle stays in the corner */
     @media (max-width:999px) {
@@ -593,6 +639,8 @@
       .stage .st-big { font-size:30px; } .stage .st-amount { font-size:52px; } .stage .sold-stamp { font-size:40px; }
       .stage-plinth { order:2; position:relative; left:auto; bottom:auto; flex:none; margin:-46px 0 -14px; transform:scale(.8); transform-origin:50% 100%; }
       .stage-candle { right:16px; }
+      .stage .ladder { display:none; }
+      .paddles { height:30px; } .paddles > * { display:none; }   /* no room for 16 paddles: just the floor strip */
     }
     .stage-ghost { background:linear-gradient(160deg, #cfe9da, #7fb59a 60%, #4c7f68); color:#1f3d30; font:700 52px var(--font-display);
       display:flex; align-items:center; justify-content:center; padding:0; border:0; }

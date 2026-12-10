@@ -44,6 +44,7 @@ function placeBid(captain, amount) {
 
   state.auction.highestBid = bid;
   state.auction.byCaptainId = captain.id;
+  state.bidLog.bids.push({ captainId: captain.id, bid });
   sell.finalizeBid(captain.id, bid);   // may auto-sell + advance if uncontestable
   persistAll();
   markChanged();
@@ -80,6 +81,7 @@ function placeOpeningBid(captain, playerName, amount) {
   state.auction.currentPlayerId = player.id;
   state.auction.highestBid = bid;
   state.auction.byCaptainId = captain.id;
+  state.bidLog = { playerId: player.id, bids: [{ captainId: captain.id, bid }] };   // a new lot: fresh log
   state.settings.status = STATUS.BIDDING;
   // Snapshot the opening-bid announcement (image above "X placed a $N opening bid on Y"), shown
   // for openingMessageSeconds on the captain page + board. Captured before finalizeBid, which may

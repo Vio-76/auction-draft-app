@@ -79,6 +79,7 @@ function migrate() {
   ensureColumn('players',  'image', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('players',  'tier_id', 'INTEGER');
   ensureColumn('players',  'co_captain', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('auction',  'bid_log', "TEXT NOT NULL DEFAULT ''");   // JSON {playerId, bids:[{captainId, bid}]}
   // Ensure the single auction row exists.
   db.prepare('INSERT OR IGNORE INTO auction (id, current_player_id, highest_bid, by_captain_id) VALUES (1, NULL, 0, NULL)').run();
 }

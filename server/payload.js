@@ -290,7 +290,26 @@ function buildStageInfo() {
       over: team.isAboveCeiling(last, last.price) } : null,
     started: !!last,
     playerCount: state.players.length,
+    bids: stageBids(),
   };
+}
+
+/** The bids on the lot the stage is showing (paddles + bid list), newest first: while that player is
+ *  on the block, and through the sold scene that follows. Bid data, so only with showBidOnBoard on. */
+function stageBids() {
+  const log = state.bidLog;
+  if (!state.settings.showBidOnBoard || !log || log.playerId == null || !log.bids.length) return [];
+  const p = playerById(log.playerId);
+  if (!p) return [];
+  const sold = sell.recentSoldMessage();
+  const onStage = state.auction.currentPlayerId === p.id || (sold && sold.kind !== 'pick' && sold.player === p.name);
+  if (!onStage) return [];
+  const out = [];
+  for (let i = log.bids.length - 1; i >= 0; i--) {
+    const c = captainById(log.bids[i].captainId);
+    if (c) out.push({ captain: c.name, bid: log.bids[i].bid });
+  }
+  return out;
 }
 
 /** The board's sold banner, plus the winner's team name (shown in brackets after the captain) while

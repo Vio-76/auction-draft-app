@@ -7,10 +7,12 @@
      sold      the sold stamp; the card then flies into the winner's team slot
      fillup    who is picking in the fill-up round
      finished  curtain closed, "Draft complete"
+   Below the stage a row of paddles, one per team (renderPaddles), and in the bidding scene the
+   last 3 bids (renderBidList); both read stage.bids, which the server only sends with bids public.
    The art (curtain, pedestal, marble block, stage front) is painted once. Loaded before board.js;
    uses its globals (cardEls, openCard, roleOf, esc) at render time. */
 
-const STAGE = { scene: '', soldSig: '', cardSig: '', card: null, first: true };
+const STAGE = { scene: '', soldSig: '', cardSig: '', card: null, first: true, padSig: '', pads: {} };
 
 // ----- static art -----
 
@@ -117,6 +119,7 @@ function renderStage(state) {
   if (!root) return;
   if (!state || state.error || !(state.teams || []).length) {
     showStageScene(root, 'pre');
+    renderPaddles([], 'pre', {});
     setText(document.getElementById('pre-tag'), 'Starting soon');
     setText(document.getElementById('pre-big'), 'The auction is about to begin');
     setText(document.getElementById('pre-sub'), '');
@@ -175,7 +178,8 @@ function renderStage(state) {
       const bits = [tier ? esc(tier.name) : '', role ? esc(role.label) : ''].filter(Boolean);
       if (current) bits.push('opened by <b>' + esc(current) + '</b>');
       setHtml(document.getElementById('bid-sub'), bits.join(' · '));
-      setText(document.getElementById('bid-amount'), '$' + lb.highestBid);
+      // A raise on the same player counts up to the new price; a new player shows its price at once.
+      countTo(document.getElementById('bid-amount'), Number(lb.highestBid) || 0, 600, (v) => '$' + v, lb.player);
       setHtml(document.getElementById('bid-leader'), lb.byCaptain ? esc(lb.byCaptain) + teamSuffix(lb.byCaptain, false).replace(/<\/?small>/g, '') : '');
       over = !!lb.over;
       setPedestal({ image: lb.image, player: lb.player, role: lb.role, tierId: lb.tierId }, false);
@@ -189,6 +193,7 @@ function renderStage(state) {
       setText(document.getElementById('bid-tag'), paused ? 'Paused' : 'Bidding');
       setText(document.getElementById('bid-player'), 'Bidding in progress');
       setHtml(document.getElementById('bid-sub'), current ? 'opened by <b>' + esc(current) + '</b>' : '');
+      resetCount(document.getElementById('bid-amount'));
       setText(document.getElementById('bid-amount'), '');
       setText(document.getElementById('bid-leader'), '');
       setPedestal(null, true);
@@ -218,9 +223,18 @@ function renderStage(state) {
   showStageScene(root, scene);
   setCandle(clock, clockKey);
 
+  // Paddles + bid list. The leader: the high bidder while bidding, the winner in the sold scene.
+  const fu = state.fill || {};
+  renderPaddles(teams, scene, {
+    bids: st.bids || [],
+    leader: scene === 'sold' ? state.soldMessage.winner : scene === 'bidding' && lb ? lb.byCaptain : '',
+    turn: scene === 'opening' ? current : scene === 'fillup' && fu.active && fu.order && fu.order[0] ? fu.order[0].name : '',
+  });
+  renderBidList(scene === 'bidding' ? st.bids || [] : [], teamOf);
+
   // A new sale: once the stamp has landed, the card flies into the winner's team slot.
   const m = state.soldMessage;
-  const soldSig = m && m.kind !== 'pick' ? m.player + '|' + m.winner + '|' + m.bid : '';
+  const soldSig = soldSigOf(m);
   if (soldSig !== STAGE.soldSig) {
     STAGE.soldSig = soldSig;
     for (const r of document.querySelectorAll('.roster-row.incoming')) r.classList.remove('incoming');
@@ -237,6 +251,82 @@ function showStageScene(root, scene) {
     if (scene !== 'sold') document.getElementById('stage-card').classList.remove('lifted');
   }
   root.classList.toggle('closed', scene === 'pre' || scene === 'finished');
+}
+
+// ----- paddles -----
+
+const PADDLE_SVG = '<svg viewBox="0 0 72 150" aria-hidden="true"><path class="grip" d="M25 58C30 66 31 72 31 80L30 150H42L41 80C41 72 42 66 47 58Z"/>'
+  + '<circle class="head" cx="36" cy="34" r="33"/></svg>';
+const padMeasure = document.createElement('canvas').getContext('2d');
+
+/** What's on a paddle's head: the team logo, else the team name, else the captain name (team name
+ *  and logo only arrive while the board shows team identity). Text is sized so its longest word
+ *  fits (14px down to 10px, two lines at most); a Riot tag may break before its "#". */
+function paddleFace(t) {
+  if (t.teamLogo) return { cls: '', html: '<img src="' + esc(t.teamLogo) + '" alt="" decoding="async">' };
+  const txt = String(t.teamName || t.captain);
+  padMeasure.font = '700 100px ' + getComputedStyle(document.body).fontFamily;
+  const w = Math.max(...txt.split(/\s|(?=#)/).filter(Boolean).map((x) => padMeasure.measureText(x).width)) / 100;
+  const size = Math.max(10, Math.min(14, 54 / (w || 1)));
+  return { cls: 'txt', html: '<span class="tname" style="font-size:' + size.toFixed(1) + 'px">' + esc(txt).replace('#', '<wbr>#') + '</span>' };
+}
+
+function renderPaddles(teams, scene, o) {
+  const row = document.getElementById('paddles');
+  if (!row) return;
+  // (Re)build when the teams or their faces change; otherwise only the classes move.
+  const faces = teams.map(paddleFace);
+  const sig = teams.map((t, i) => t.captain + '|' + faces[i].html).join('\n');
+  if (sig !== STAGE.padSig) {
+    STAGE.padSig = sig;
+    STAGE.pads = {};
+    row.innerHTML = '';
+    teams.forEach((t, i) => {
+      const pad = el('div', 'pad');
+      pad.innerHTML = '<div class="lane"><div class="pd">' + PADDLE_SVG + '<div class="face ' + faces[i].cls + '">' + faces[i].html + '</div>'
+        + '<span class="bidno"></span><span class="state"></span></div></div><div class="rail"></div>';
+      const rail = pad.querySelector('.rail');
+      rail.textContent = t.captain;
+      rail.title = t.captain;
+      row.appendChild(pad);
+      STAGE.pads[t.captain] = pad;
+    });
+  }
+  const lot = scene === 'bidding' || scene === 'sold';
+  const lastBid = {};
+  if (lot) for (const b of o.bids || []) if (!(b.captain in lastBid)) lastBid[b.captain] = b.bid;   // newest first
+  for (const t of teams) {
+    const pad = STAGE.pads[t.captain];
+    if (!pad) continue;
+    const lead = lot && !!o.leader && t.captain === o.leader;
+    // Full / broke sit out (greyed, with the word); in the fill-up round the broke teams are the ones picking.
+    const sitsOut = scene === 'fillup' ? t.full : (t.full || t.broke);
+    const gone = sitsOut && scene !== 'pre' && scene !== 'finished' && !lead;
+    const bid = t.captain in lastBid;
+    pad.classList.toggle('lead', lead);
+    pad.classList.toggle('bid', bid);
+    pad.classList.toggle('past', bid && !lead);
+    const out = scene === 'bidding' && !!t.pricedOut && !lead && !gone;
+    pad.classList.toggle('out', out);
+    pad.classList.toggle('gone', gone);
+    pad.classList.toggle('turn', !!o.turn && t.captain === o.turn);
+    setText(pad.querySelector('.bidno'), bid ? '$' + lastBid[t.captain] : '');
+    setText(pad.querySelector('.state'), gone ? (t.full ? 'FULL' : 'BROKE') : out ? 'PRICED OUT' : '');
+  }
+}
+
+/** The last 3 bids beside the pedestal, newest first: logo (or initials), captain, team name if shown. */
+function renderBidList(bids, teamOf) {
+  const box = document.getElementById('bid-ladder');
+  if (!box) return;
+  box.classList.toggle('empty', !bids.length);
+  setHtml(document.getElementById('bid-list'), bids.slice(0, 3).map((b) => {
+    const t = teamOf(b.captain);
+    const lg = t && t.teamLogo ? '<img src="' + esc(t.teamLogo) + '" alt="">'
+      : esc(String((t && t.teamName) || b.captain).split(/[\s#]/)[0].slice(0, 2).toUpperCase());
+    return '<li><span class="lg">' + lg + '</span><span class="nm">' + esc(b.captain) + (t && t.teamName ? ' <small>· ' + esc(t.teamName) + '</small>' : '')
+      + '</span><span class="amt">$' + esc(b.bid) + '</span></li>';
+  }).join(''));
 }
 
 function initial(name) { return (String(name || '').trim()[0] || '?').toUpperCase(); }
@@ -301,21 +391,33 @@ function paintCandle(rem, paused) {
 
 // ----- sold: the card flies from the pedestal into the winner's slot -----
 
+function soldSigOf(m) { return m && m.kind !== 'pick' ? m.player + '|' + m.winner + '|' + m.bid : ''; }
+
+// board.js asks before it paints the cards: the winner of a sale arriving in this payload, whose
+// budget it holds at the old value until the flight lands. '' when there is no flight to wait for.
+function stageSaleWinner(state) {
+  const m = state && state.soldMessage;
+  const sig = soldSigOf(m);
+  if (!sig || sig === STAGE.soldSig || STAGE.first) return '';
+  return m.winner;
+}
+
+// The winner's budget counts down when the card lands; every path that doesn't fly releases it at once.
 function flySold(m) {
-  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const card = typeof cardEls !== 'undefined' ? cardEls[m.winner] : null;
   const slot = card && card.slots.find((s) => s.name.textContent === m.player);
-  if (!slot) return;
+  if (!slot) { releaseBudget(card, 0); return; }
   slot.row.classList.add('incoming');
   const sig = STAGE.soldSig;
   setTimeout(() => {
     const src = document.getElementById('stage-card');
-    if (STAGE.soldSig !== sig || STAGE.scene !== 'sold' || !src.offsetWidth) { slot.row.classList.remove('incoming'); return; }
+    if (STAGE.soldSig !== sig || STAGE.scene !== 'sold' || !src.offsetWidth) { slot.row.classList.remove('incoming'); releaseBudget(card, 0); return; }
     const flight = fly(src, slot.row, 1000, 140);
     src.classList.add('lifted');
     flight.then(() => {
       slot.row.classList.remove('incoming');
       slot.row.classList.add('landed');
+      releaseBudget(card, 900);
       card.el.classList.remove('pulse'); void card.el.offsetWidth; card.el.classList.add('pulse');
       setTimeout(() => slot.row.classList.remove('landed'), 1300);
     });

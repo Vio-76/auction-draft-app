@@ -25,6 +25,7 @@ function setup({ settings = {}, captains = [], players = [] } = {}) {
     captainId: p.captainId ?? null, price: p.price || 0,
   }));
   state.auction = { currentPlayerId: null, highestBid: 0, byCaptainId: null };
+  state.bidLog = { playerId: null, bids: [] };
   state.clocks = { openingDeadline: 0, lastBidTime: 0, lastSold: null, previousSellMode: null };
   persistAll();
 }
@@ -766,4 +767,36 @@ test('board stage info: opening clock, up next, last sale (with image) and the s
 
   assert.equal(admin.closeBidding().ok, true);                 // paused while B is choosing
   assert.equal(payload.buildBoardState().stage.opening.paused, true);
+});
+
+test('board stage bids: newest first, kept through the sold scene, reset by the next opening, hidden with bids private', () => {
+  setup({
+    settings: { teamBudget: 100, teamSlots: 2, smallBlind: 1, showBidOnBoard: true, soldMessageSeconds: 5 },
+    captains: [{ name: 'A' }, { name: 'B' }, { name: 'C' }],
+    players: [{ name: 'Faker', role: 'Mid' }, { name: 'Caps', role: 'Mid' }],
+  });
+  const [A, B, C] = state.captains;
+  assert.deepEqual(payload.buildBoardState().stage.bids, []);
+  turn.advanceTurn(); persistAll();
+  assert.deepEqual(bids.placeOpeningBid(A, 'Faker', 5), { ok: true });
+  assert.deepEqual(bids.placeBid(B, 7), { ok: true });
+  assert.deepEqual(bids.placeBid(C, 9), { ok: true });
+  assert.deepEqual(bids.placeBid(B, 12), { ok: true });
+  const want = [{ captain: 'B', bid: 12 }, { captain: 'C', bid: 9 }, { captain: 'B', bid: 7 }, { captain: 'A', bid: 5 }];
+  assert.deepEqual(payload.buildBoardState().stage.bids, want);
+
+  state.settings.showBidOnBoard = false;                       // private bids: nothing on the wire
+  assert.deepEqual(payload.buildBoardState().stage.bids, []);
+  state.settings.showBidOnBoard = true;
+
+  assert.equal(sell.finalizeSaleAndAdvance().ok, true); persistAll();
+  assert.deepEqual(payload.buildBoardState().stage.bids, want);   // still there in the sold scene
+  state.clocks.lastSold.at -= 6000;                               // sold banner over
+  assert.deepEqual(payload.buildBoardState().stage.bids, []);
+
+  load();                                                         // survives a restart
+  assert.deepEqual(state.bidLog.bids.map((x) => x.bid), [5, 7, 9, 12]);
+  const cur = turn.currentTurnCaptain();
+  assert.deepEqual(bids.placeOpeningBid(cur, 'Caps', 3), { ok: true });
+  assert.deepEqual(payload.buildBoardState().stage.bids, [{ captain: cur.name, bid: 3 }]);
 });
