@@ -254,6 +254,42 @@ function buildBoardState() {
     // Timed "sold" banner (same as the captain page). Ungated: the sale result (player/winner/price)
     // is already public on the board — sold players show with their price in the team rosters.
     soldMessage: boardSoldMessage(identity && s.showTeamNameOnBoard),
+    stage: buildStageInfo(),
+  };
+}
+
+/**
+ * Extra data for the board's stage (the scene above the team grid) that the rest of the board
+ * payload doesn't carry. All of it is public: the turn order, the sales and the opening clock are
+ * already visible elsewhere on the board (nothing bid-derived — that stays in liveBid).
+ *  - opening: the opening-bid countdown (the stage's candle) while a captain is choosing, frozen
+ *    while paused in that phase.
+ *  - upNext: the next captains to open (names, in order) — the first one is the first to open
+ *    before the auction starts.
+ *  - lastSale: the most recent sale (highest soldSeq; co-captain pre-assignments aren't sales).
+ *  - started: whether any player has been sold yet ("Starting soon" vs "Paused" behind the curtain).
+ */
+function buildStageInfo() {
+  const s = state.settings;
+  let opening = null;
+  if (s.status === STATUS.OPENING) {
+    opening = { window: s.openingTimeout, secondsRemaining: turn.openingSecondsRemaining() };
+  } else if (s.status === STATUS.CLOSED && state.clocks.pausedRemaining && state.clocks.pausedRemaining.kind === 'opening') {
+    opening = { window: s.openingTimeout, secondsRemaining: state.clocks.pausedRemaining.seconds, paused: true };
+  }
+  let last = null;
+  for (const p of state.players) {
+    if (p.status !== 'sold' || p.coCaptain || !p.soldSeq) continue;
+    if (!last || p.soldSeq > last.soldSeq) last = p;
+  }
+  const winner = last ? captainById(last.captainId) : null;
+  return {
+    opening,
+    upNext: turn.upcomingOpeners(4).map((c) => c.name),
+    lastSale: last && winner ? { player: last.name, winner: winner.name, bid: last.price, image: team.playerImageUrl(last),
+      over: team.isAboveCeiling(last, last.price) } : null,
+    started: !!last,
+    playerCount: state.players.length,
   };
 }
 

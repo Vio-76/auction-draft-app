@@ -9,16 +9,6 @@ let poolCols = null;     // column key -> { col, list, count }
 let poolPrefix = null;   // 3-letter role prefix -> ROLES entry
 let turnChips = null;    // [chip elements] in seat order
 
-// Live-bid countdown (AUTO mode): anchored locally and animated every frame for a fluid bar,
-// re-anchored only when the bid changes; frozen while the admin has paused. Colors follow the
-// active theme: --live-fill / --live-urgent if the theme sets them (e.g. wada-202's dark band),
-// otherwise --accent / --danger.
-let liveRAF = null, liveEndsAt = 0, liveWindow = 0, liveBidSig = '', livePaused = false;
-const _liveCss = getComputedStyle(document.body);
-const _liveVar = (name) => _liveCss.getPropertyValue(name).trim();
-const LIVE_ACCENT = _liveVar('--live-fill') || _liveVar('--accent') || '#f6b53c';
-const LIVE_URGENT = _liveVar('--live-urgent') || _liveVar('--danger') || '#ff5b54';
-
 // ----- team cards -----
 
 // Balanced team rows (see .team-grid in board.css): the fewest rows the width allows at the
@@ -84,11 +74,8 @@ function render(state) {
   layoutTeams();
 
   updateSub(teams.length, state.turn && state.turn.phase);
-  renderOpeningBanner(state.openingMessage);
-  renderSoldBanner(state.soldMessage);
+  renderStage(state);   // stage.js: the live scene above the team grid
   const pickBanner = !!(state.soldMessage && state.soldMessage.kind === 'pick');   // fill-up picks keep flowing
-  renderWaitingBanner(state.turn, !!state.openingMessage || (!!state.soldMessage && !pickBanner), state.fill);
-  renderLiveBid(state.liveBid, !!state.openingMessage);
   renderPool(state.openPlayers || [], state.tiers || [], state.defaultMinBid, state.fill);
   renderFill(state.fill);
   renderTurn(state.turn, state.showTurnOrderOnBoard !== false);
@@ -156,174 +143,14 @@ window.addEventListener('resize', () => {   // after layoutTeams' listener: jump
   if (turnFlagShown && cardEls[turnFlagName]) placeTurnFlag(cardEls[turnFlagName], false);
 });
 
-// "Sold" banner — the same one the captain page shows, on the board too. Server-timed
-// (soldMessageSeconds); re-pushed by timers.js while live so it clears on time.
-let lastSoldSig = '';
-function renderSoldBanner(m) {
-  const banner = document.getElementById('sold-banner');
-  if (!banner) return;
-  const sig = m ? (m.player + '|' + m.winner + '|' + m.bid + '|' + (m.kind || '') + '|' + !!m.over + '|' + (m.teamName || '')) : '';
-  if (sig === lastSoldSig) return;
-  lastSoldSig = sig;
-  if (!m) { banner.style.display = 'none'; banner.innerHTML = ''; return; }
-  const pick = m.kind === 'pick';
-  banner.innerHTML = '<div class="sold-banner' + (m.over ? ' over' : '') + '"><span class="sold-tag">' + (pick ? 'Pick' : 'Sold') + '</span>'
-    + '<span>' + esc(m.player) + ' → ' + esc(m.winner)
-    + (m.teamName ? ' <span class="sold-team">(' + esc(m.teamName) + ')</span>' : '')   // team name, when shown on the board
-    + ' &nbsp;·&nbsp; $' + esc(m.bid) + (pick ? ' fill-up pick' : '') + '</span></div>';
-  banner.style.display = '';
-}
-
-// "Waiting for X to choose a player…" during the OPENING phase — mirrors the captain page's
-// non-turn view so spectators see whose opening bid we're waiting on (the turn rail also
-// highlights them). Hidden outside OPENING; during BIDDING the reveal + live band show instead.
-let lastWaitingSig = '';
-function renderWaitingBanner(turn, suppress, fill) {
-  const banner = document.getElementById('waiting-banner');
-  if (!banner) return;
-  const order = (turn && turn.order) || [];
-  const i = turn ? turn.currentIndex : -1;
-  // Suppressed while the opening reveal is showing (an uncontestable opening auto-sells straight
-  // into the next OPENING, so the two can briefly coincide — the reveal wins).
-  const picker = (!suppress && fill && fill.active && fill.order && fill.order[0]) || null;
-  const name = (!suppress && turn && turn.phase === 'OPENING' && i >= 0 && i < order.length) ? order[i] : '';
-  const sig = picker ? 'fill|' + picker.name + '|' + picker.slots : name;
-  if (sig === lastWaitingSig) return;
-  lastWaitingSig = sig;
-  if (!sig) { banner.style.display = 'none'; banner.innerHTML = ''; return; }
-  banner.innerHTML = picker
-    ? '<div class="waiting-band"><span class="fu-tag">FILL-UP</span><b>' + esc(picker.name) + '</b> is picking · ' + picker.slots + ' slot' + (picker.slots === 1 ? '' : 's') + ' left</div>'
-    : '<div class="waiting-band">Waiting for <b>' + esc(name) + '</b> to choose a player…</div>';
-  banner.style.display = '';
-}
-
-// Opening-bid announcement: image above "X placed a $N opening bid on Y", shown for
-// openingMessageSeconds (server-timed — it re-pushes openingMessage:null when the window ends).
-let lastOpeningSig = '';
-function renderOpeningBanner(m) {
-  const banner = document.getElementById('opening-banner');
-  if (!banner) return;
-  const sig = m ? (m.player + '|' + m.bidder + '|' + m.bid + '|' + (m.image || '') + '|' + (m.over ? 1 : 0)) : '';
-  if (sig === lastOpeningSig) return;
-  lastOpeningSig = sig;
-  if (!m) { banner.style.display = 'none'; banner.innerHTML = ''; return; }
-  const img = m.image
-    ? '<img class="opening-img" src="' + esc(m.image) + '" alt="' + esc(m.player) + '" decoding="async">'
-    : '';
-  banner.innerHTML = '<div class="opening-card' + (m.over ? ' over' : '') + '">' + img +   // red above the tier price ceiling
-    '<div class="opening-text"><span class="opening-by">' + esc(m.bidder) + '</span> placed a ' +
-    '<span class="opening-bid">$' + esc(m.bid) + '</span> opening bid on ' +
-    '<span class="opening-player">' + esc(m.player) + '</span></div></div>';
-  banner.style.display = '';
-}
-
-function renderLiveBid(lb, announcing) {
-  const sec = document.getElementById('livebid-section');
-  if (!sec) return;
-  if (!lb || !lb.player) {
-    sec.style.display = 'none'; sec.classList.remove('paused');
-    stopLiveLoop(); liveBidSig = ''; livePaused = false; return;
-  }
-
-  // While the opening reveal is showing, it owns the screen — hide the on-the-block band entirely.
-  // Resetting liveBidSig makes the band re-appear with a fresh countdown once the reveal clears.
-  if (announcing) {
-    sec.style.display = 'none'; sec.classList.remove('paused');
-    stopLiveLoop(); liveBidSig = ''; livePaused = false;
-    return;
-  }
-
-  setText(document.getElementById('livebid-player'), lb.player);
-  renderLiveThumb(lb);
-  sec.classList.toggle('over', !!lb.over);   // bid above the tier's price ceiling → red band
-  setText(document.getElementById('livebid-amount'), '$' + lb.highestBid);
-  const byEl = document.getElementById('livebid-by');
-  byEl.innerHTML = lb.byCaptain ? 'by <span class="liveband-name">' + esc(lb.byCaptain) + '</span>' : 'No bids yet';
-  sec.style.display = '';
-
-  const secsEl = document.getElementById('livebid-secs');
-  const track = document.getElementById('livebid-track');
-  const hasTimer = typeof lb.window === 'number' && typeof lb.secondsRemaining === 'number' && lb.window > 0;
-
-  if (!hasTimer) {                      // MANUAL mode: no clock, just the bold bid line
-    stopLiveLoop(); liveBidSig = ''; livePaused = false;
-    sec.classList.remove('paused');
-    if (secsEl) secsEl.style.display = 'none';
-    if (track) track.style.display = 'none';
-    return;
-  }
-  if (secsEl) secsEl.style.display = '';
-  if (track) track.style.display = '';
-
-  if (lb.paused) {                      // frozen while paused — hold the bar where it stopped
-    stopLiveLoop();
-    livePaused = true;
-    liveWindow = lb.window;
-    liveBidSig = lb.highestBid + '|' + lb.byCaptain;   // so resume re-anchors
-    sec.classList.add('paused');
-    paintLive(lb.secondsRemaining);
-    return;
-  }
-
-  sec.classList.remove('paused');
-  // Re-anchor on a new bid (snap back to full) or right after resuming; otherwise keep ticking.
-  const sig = lb.highestBid + '|' + lb.byCaptain;
-  if (sig !== liveBidSig || livePaused) {
-    livePaused = false;
-    liveBidSig = sig;
-    liveWindow = lb.window;
-    liveEndsAt = Date.now() + lb.secondsRemaining * 1000;
-  }
-  startLiveLoop();
-}
-
-/** On-the-block card thumbnail (#8); hidden when the player has no card. Click → card dialog. */
-let liveCard = null;
-function renderLiveThumb(lb) {
-  const btn = document.getElementById('livebid-thumb');
-  if (!btn) return;
-  liveCard = lb.image ? lb : null;
-  if (!liveCard) { btn.style.display = 'none'; return; }
-  const img = btn.firstElementChild;
-  if (img.getAttribute('src') !== lb.image) img.setAttribute('src', lb.image);
-  img.alt = lb.player;
-  btn.style.display = '';
-}
-
-/** Paint the bar + seconds for a given remaining time (shared by the live loop and pause). */
-function paintLive(remaining) {
-  const fill = document.getElementById('livebid-fill');
-  const secsEl = document.getElementById('livebid-secs');
-  if (!liveWindow) return;
-  const frac = Math.max(0, Math.min(1, remaining / liveWindow));
-  const urgent = remaining <= 5;
-  if (fill) { fill.style.width = (frac * 100) + '%'; fill.style.background = urgent ? LIVE_URGENT : LIVE_ACCENT; }
-  if (secsEl) { secsEl.textContent = Math.ceil(remaining) + 's'; secsEl.classList.toggle('urgent', urgent); }
-}
-
-function tickLive() { paintLive(Math.max(0, (liveEndsAt - Date.now()) / 1000)); }
-
-// Animate per frame (rAF) for a fluid bar instead of chunky 100ms steps.
-function startLiveLoop() {
-  if (liveRAF) return;
-  const step = function () { tickLive(); liveRAF = requestAnimationFrame(step); };
-  liveRAF = requestAnimationFrame(step);
-}
-function stopLiveLoop() {
-  if (liveRAF) { cancelAnimationFrame(liveRAF); liveRAF = null; }
-}
-
 function showMessage(root, msg) {
   root.innerHTML = '<div class="board-empty">' + msg + '</div>';
   turnFlagShown = false; turnFlagName = '';   // the flag went with the cards
   cardEls = {};
   layoutTeams();
   messageShown = true;
-  renderOpeningBanner(null);
-  renderSoldBanner(null);
-  renderWaitingBanner(null, false, null);
+  renderStage(null);
   renderFill(null);
-  renderLiveBid(null);
   hidePool();
   hideTurn();
 }
@@ -764,8 +591,6 @@ function openCard(p) {
     const r = dlg.getBoundingClientRect();
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dlg.close();
   });
-  const thumb = document.getElementById('livebid-thumb');
-  if (thumb) thumb.addEventListener('click', () => openCard(liveCard));
   // Pool names and drafted players on the team cards.
   const pick = (e) => { const row = e.target.closest('.pool-player.has-card, .roster-row.has-card'); if (row && row._card) openCard(row._card); return !!row; };
   for (const id of ['pool', 'board']) {

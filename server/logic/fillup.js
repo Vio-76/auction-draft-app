@@ -199,7 +199,7 @@ function pick(captain, playerName, { playerByName, setLastPick }) {
   if (!player || player.status !== 'open') return { ok: false, error: "That player isn't in the pool." };
   if (!isEligible(player)) return { ok: false, error: `No picks left from ${team.tierById(player.tierId)?.name || 'that tier'}.` };
   if (!team.placePlayerInTeam(captain, player, 0)) return { ok: false, error: 'Your team is full.' };
-  setLastPick(player.name, captain.name);
+  setLastPick(player.name, captain.name, team.playerImageUrl(player));
   settle();
   return { ok: true };
 }

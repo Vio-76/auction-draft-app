@@ -140,6 +140,31 @@ function skipMarker() {
   if (skipped && now && now.id === skipped.id) advanceMarker();
 }
 
+/**
+ * The next `n` captains to open after the current marker, as the rotation stands right now
+ * (waterfall/snake, skipping full and broke teams; a snake turnaround lists the end captain
+ * twice). Pure: walks copies of the marker/direction, never mutates state. Before the auction
+ * starts (marker -1) the first entry is the first captain to open. For the board's "Up next".
+ */
+function upcomingOpeners(n) {
+  const caps = captainsBySeat();
+  const isFull = (c) => team.isCaptainFull(c) || team.isCaptainBroke(c);
+  const out = [];
+  let idx = state.settings.marker;
+  let dir = state.settings.turnDirection;
+  for (let k = 0; k < n; k++) {
+    if (state.settings.turnOrder === TURN_ORDER.SNAKE) {
+      const step = findNextSnakeIndex(idx, dir, caps, isFull);
+      idx = step.idx; dir = step.direction;
+    } else {
+      idx = findNextAvailableIndex(idx, caps, isFull);
+    }
+    if (idx === -1) break;
+    out.push(caps[idx]);
+  }
+  return out;
+}
+
 /** Returns true if it auto-skipped (so the caller can persist + broadcast). */
 function autoSkipIfDeadlinePassed() {
   if (state.settings.status !== STATUS.OPENING) return false;
@@ -161,5 +186,6 @@ module.exports = {
   advanceTurn,
   skipTurnAdvance,
   skipMarker,
+  upcomingOpeners,
   autoSkipIfDeadlinePassed,
 };

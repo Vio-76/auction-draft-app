@@ -24,24 +24,71 @@
 
     <%- include('partials/info-panel', { infoSections: infoSections, links: [] }) %>
 
-    <div id="opening-banner" style="display:none"></div>
+    <!-- Stage (stage.js): the live scene. Curtain, pedestal, candle countdown; one scene shows at a time. -->
+    <section class="stage closed" id="stage" data-scene="pre" aria-live="polite">
+      <div class="stage-top">
+        <div class="stage-drapes" id="stage-drapes"></div>
+        <div class="stage-front"><div class="stage-drape l"></div><div class="stage-drape r"></div><div class="stage-valance" id="stage-valance"></div></div>
+        <div class="stage-plinth" id="stage-plinth">
+          <svg viewBox="0 0 180 254" aria-hidden="true"></svg>
+          <div class="item qm" id="stage-qm" aria-hidden="true"></div>
+          <button type="button" class="item card" id="stage-card" aria-label="Show player card"></button>
+        </div>
+        <div class="stage-candle" id="stage-candle" aria-hidden="true"><div class="dish"></div><div class="wax"><span class="wick"></span><span class="flame"></span><span class="secs"></span></div></div>
 
-    <div id="sold-banner" style="display:none"></div>
+        <div class="scene center front" data-scene="pre">
+          <span><span class="st-tag" id="pre-tag"></span></span>
+          <div class="st-big" id="pre-big"></div>
+          <div class="st-sub" id="pre-sub"></div>
+        </div>
 
-    <div id="waiting-banner" style="display:none"></div>
+        <div class="scene" data-scene="opening">
+          <div class="opener">
+            <div class="slogo" id="op-logo"></div>
+            <div class="st-main">
+              <span><span class="st-tag" id="op-tag">Opening bid</span></span>
+              <div class="st-big" id="op-name"></div>
+              <div class="st-sub">is choosing a player…</div>
+            </div>
+          </div>
+          <div class="d-side col3">
+            <div id="op-next-wrap"><div class="st-label">Up next</div><div class="upnext" id="op-next"></div></div>
+            <div class="lastsale" id="op-last"></div>
+          </div>
+        </div>
 
-    <div class="liveband" id="livebid-section" style="display:none">
-      <div class="liveband-row">
-        <button type="button" class="liveband-thumb" id="livebid-thumb" style="display:none" aria-label="Show player card"><img alt="" decoding="async"></button>
-        <div class="liveband-text">
-          <span class="liveband-tag">On the block</span>
-          <span class="liveband-player" id="livebid-player"></span>
-          <span class="liveband-bid"><b id="livebid-amount"></b> <span class="liveband-by" id="livebid-by"></span></span>
-          <span class="liveband-secs" id="livebid-secs"></span>
+        <div class="scene" data-scene="bidding">
+          <div class="lotbox">
+            <div class="st-main">
+              <span><span class="st-tag" id="bid-tag">On the block</span></span>
+              <div class="st-big" id="bid-player"></div>
+              <div class="st-sub" id="bid-sub"></div>
+            </div>
+            <div class="st-bid"><div class="st-amount" id="bid-amount"></div><div class="st-leader" id="bid-leader"></div></div>
+          </div>
+        </div>
+
+        <div class="scene" data-scene="sold">
+          <div class="soldbox">
+            <span class="sold-stamp">Sold</span>
+            <div class="st-mid" id="sold-line"></div>
+          </div>
+          <div class="col3"><div class="st-amount" id="sold-amount"></div></div>
+        </div>
+
+        <div class="scene center" data-scene="fillup">
+          <span><span class="st-tag" id="fill-tag">Fill-up round</span></span>
+          <div class="st-big" id="fill-name"></div>
+          <div class="st-sub" id="fill-sub"></div>
+        </div>
+
+        <div class="scene center front" data-scene="finished">
+          <div class="fin-head"><span class="st-tag">Draft complete</span><div class="st-big" id="fin-big"></div></div>
         </div>
       </div>
-      <div class="liveband-track" id="livebid-track"><div class="liveband-fill" id="livebid-fill"></div></div>
-    </div>
+      <div class="stage-apron" id="stage-apron" aria-hidden="true"></div>
+      <div class="stage-floor"></div>
+    </section>
 
     <div class="team-grid" id="board"></div>
 
@@ -91,6 +138,7 @@
 
   <script>const ROLES = <%- rolesJson %>;</script>
   <script src="/static/js/shared.js"></script>
+  <script src="/static/js/stage.js"></script>
   <script src="/static/js/board.js"></script>
 </body>
 </html>

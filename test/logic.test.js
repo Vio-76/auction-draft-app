@@ -718,3 +718,52 @@ test('auto-skip fires once the opening deadline passes', () => {
   assert.equal(turn.autoSkipIfDeadlinePassed(), true);
   assert.equal(turn.currentTurnCaptain().id, state.captains[1].id);
 });
+
+test('upcomingOpeners: next captains in rotation order without moving the marker (waterfall + snake)', () => {
+  setup({
+    settings: { teamSlots: 1, turnOrder: TURN_ORDER.WATERFALL },
+    captains: [{ name: 'A' }, { name: 'B' }, { name: 'C' }],
+    players: [{ name: 'P1' }, { name: 'Bx', status: PLAYER_STATUS.SOLD, captainId: 2, price: 1 }],   // B is full
+  });
+  const names = (n) => turn.upcomingOpeners(n).map((c) => c.name);
+  assert.deepEqual(names(3), ['A', 'C', 'A']);                // before the start: the first to open comes first
+  turn.advanceTurn(); persistAll();                            // A's turn
+  assert.deepEqual(names(2), ['C', 'A']);                      // skips full B
+  assert.equal(turn.currentTurnCaptain().name, 'A');           // marker untouched
+
+  state.settings.turnOrder = TURN_ORDER.SNAKE;
+  state.players[1].status = PLAYER_STATUS.OPEN; state.players[1].captainId = null;   // nobody full
+  state.settings.marker = 1; state.settings.turnDirection = TURN_DIR.DOWN;          // B, going down
+  assert.deepEqual(names(4), ['C', 'C', 'B', 'A']);            // end captain back-to-back
+  assert.equal(state.settings.turnDirection, TURN_DIR.DOWN);
+});
+
+test('board stage info: opening clock, up next, last sale (with image) and the sold banner image', () => {
+  setup({
+    settings: { teamBudget: 100, teamSlots: 2, smallBlind: 1, openingTimeout: 30 },
+    captains: [{ name: 'A' }, { name: 'B' }],
+    players: [{ name: 'Faker', role: 'Mid' }, { name: 'Caps', role: 'Mid' }],
+  });
+  state.players[0].image = 'p1-abcd.jpg';
+  let st = payload.buildBoardState().stage;
+  assert.equal(st.started, false);
+  assert.equal(st.lastSale, null);
+  assert.equal(st.opening, null);
+  assert.deepEqual(st.upNext.slice(0, 2), ['A', 'B']);
+
+  const [A] = state.captains;
+  turn.advanceTurn(); persistAll();
+  st = payload.buildBoardState().stage;
+  assert.deepEqual(st.opening, { window: 30, secondsRemaining: 30 });
+  assert.equal(st.upNext[0], 'B');
+
+  assert.deepEqual(bids.placeOpeningBid(A, 'Faker', 5), { ok: true });
+  assert.equal(sell.finalizeSaleAndAdvance().ok, true); persistAll();
+  const b = payload.buildBoardState();
+  assert.deepEqual(b.stage.lastSale, { player: 'Faker', winner: 'A', bid: 5, image: '/uploads/p1-abcd.jpg', over: false });
+  assert.equal(b.stage.started, true);
+  assert.equal(b.soldMessage.image, '/uploads/p1-abcd.jpg');
+
+  assert.equal(admin.closeBidding().ok, true);                 // paused while B is choosing
+  assert.equal(payload.buildBoardState().stage.opening.paused, true);
+});
