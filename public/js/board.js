@@ -700,6 +700,11 @@ function renderFill(fill) {
 
   const scene = document.getElementById('fill-scene');
   scene.textContent = '';
+  if (order.length) {   // caption above the stack, pointing down at it
+    const cap = el('div', 'fill-caption');
+    cap.appendChild(el('span', null, '↓ top picks first in fill-up phase'));
+    scene.appendChild(cap);
+  }
   const stack = el('div', 'fill-stack');
   for (let i = 0; i < order.length; i++) {
     const b = el('div', 'fill-block' + (i === 0 ? (active ? ' picking' : ' top') : ''));
@@ -710,25 +715,21 @@ function renderFill(fill) {
     stack.appendChild(b);
   }
   scene.appendChild(stack);
-  // Brackets for captains who went broke at the same moment (consecutive equal brokeSeq).
+  // Brackets for captains who went broke at the same moment (consecutive equal brokeSeq), placed
+  // relative to the stack (blocks are 44px tall and overlap by 2px).
   for (let i = 0; i < order.length;) {
     let j = i;
     while (j + 1 < order.length && order[j + 1].brokeSeq && order[j + 1].brokeSeq === order[i].brokeSeq) j++;
     if (j > i) {
       const tie = el('div', 'fill-tie');
-      tie.style.top = (20 + i * 42 + 6) + 'px';
+      tie.style.top = (i * 42 + 6) + 'px';
       tie.style.height = ((j - i + 1) * 42 - 12) + 'px';
       tie.appendChild(el('span', null, 'broke together'));
-      scene.appendChild(tie);
+      stack.appendChild(tie);
     }
     i = j + 1;
   }
   scene.appendChild(el('div', 'fill-ground'));
-  if (order.length) {
-    const cap = el('div', 'fill-caption');
-    cap.appendChild(el('span', null, '↑ top picks first'));
-    scene.appendChild(cap);
-  }
   // A captain newly pushed on top (just went broke) drops onto the stack.
   const top = order[0] ? order[0].name : '';
   if (top && fillTopName && top !== fillTopName && !active && order.length > 1 && order[1].name === fillTopName) stack.firstChild.classList.add('dropping');
