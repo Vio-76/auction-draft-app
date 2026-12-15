@@ -194,6 +194,15 @@
       <p class="hint">Team string (captain first, then drafted players; Team N order matches the board):</p>
       <textarea id="team-string" rows="4" readonly></textarea>
     </section>
+
+    <!-- Audit log: one .txt per Start auction; the contents are only in the download -->
+    <section class="card">
+      <div class="card-head">
+        <h2>Logs</h2>
+        <button class="btn btn-sm btn-danger" id="logs-clear-btn" onclick="adminAction('logs/clear', {}, 'Delete all log files? This cannot be undone. Logging starts again with the next Start auction.')">Clear all logs</button>
+      </div>
+      <div id="logs-list" class="hint">No log files yet. A new one starts with every Start auction.</div>
+    </section>
   </div>
 
   <script>window.ROLE_LABELS = <%- JSON.stringify(roleLabels) %>;</script>

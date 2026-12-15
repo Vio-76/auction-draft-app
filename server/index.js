@@ -20,6 +20,7 @@ load();
 // sit with frozen clocks. It comes back paused instead; the admin resumes when everyone is back.
 if (require('./adminActions').pauseAfterRestart()) {
   console.log('Restarted mid-auction: the auction is paused. Resume it from the admin page.');
+  require('./auditLog').line('RESTART', 'server restarted mid-auction → paused (resume from the admin page)');
 }
 
 const app = express();

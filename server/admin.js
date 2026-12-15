@@ -9,6 +9,8 @@ const { state } = require('./state');
 const { checkAdminPassword, makeAdminToken, isValidAdminToken } = require('./auth');
 const payload = require('./payload');
 const A = require('./adminActions');
+const log = require('./auditLog');
+const { markChanged } = require('./bus');
 
 const COOKIE = 'admin_token';
 const COOKIE_OPTS = { httpOnly: true, sameSite: 'lax', path: '/', maxAge: 12 * 60 * 60 * 1000 };
@@ -55,7 +57,24 @@ function registerAdminRoutes(app) {
   app.get('/api/admin/state', requireAdmin, (req, res) => res.json(payload.buildAdminState()));
 
   // ----- actions -----
-  const post = (path, fn) => app.post('/api/admin/' + path, requireAdmin, (req, res) => res.json(fn(req.body || {})));
+  // Every successful action goes into the audit log (snapshot before, compare after).
+  const post = (path, fn) => app.post('/api/admin/' + path, requireAdmin, (req, res) => {
+    const body = req.body || {};
+    const before = log.snapshot(true);
+    const r = fn(body);
+    if (r && r.ok) log.adminAction(path, body, before);
+    res.json(r);
+  });
+
+  // audit log files: download one as .txt, or clear them all (the list rides in the admin state)
+  app.get('/api/admin/logs/:id', requireAdmin, (req, res) => {
+    const f = log.fileText(req.params.id);
+    if (!f) return res.status(404).send('No such log file.');
+    res.set('Content-Type', 'text/plain; charset=utf-8');
+    res.set('Content-Disposition', 'attachment; filename="' + f.name + '"');
+    res.send(f.text);
+  });
+  app.post('/api/admin/logs/clear', requireAdmin, (req, res) => { log.clearAll(); markChanged(); res.json({ ok: true }); });
 
   // auction control
   post('start',         () => A.startAuction());
@@ -93,7 +112,6 @@ function registerAdminRoutes(app) {
   // manual roster editing
   post('roster/assign', (b) => A.assignPlayerToTeam(b.playerId, b.captainId, b.price, b.coCaptain));
   post('roster/remove', (b) => A.removePlayerFromTeam(b.playerId));
-  post('roster/price',  (b) => A.setPlayerPrice(b.playerId, b.price));
 }
 
 module.exports = { registerAdminRoutes };

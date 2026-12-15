@@ -1030,3 +1030,59 @@ test('admin assign: joining a team is a draft (bottom slot); editing on the same
   assert.deepEqual(roster(B), ['p3', 'p4', 'p1']);               // bottom of B, not by its old number
   assert.deepEqual(roster(A), ['p2']);
 });
+
+// ---------- audit log ----------
+
+test('audit log: nothing before Start; a file per Start with a header; actions and what follows from them', () => {
+  const log = require('../server/auditLog');
+  const timers = require('../server/timers');
+  log.clearAll();
+  setup({ settings: { teamBudget: 20, teamSlots: 2, smallBlind: 1, openingTimeout: 30, sellMode: SELL_MODE.MANUAL, boardTitle: 'Test Draft' },
+    captains: [{ name: 'A', price: 5 }, { name: 'B', price: 3 }], players: [{ name: 'Faker' }, { name: 'Caps' }, { name: 'Zeus' }] });
+  const [A, B] = state.captains;
+  // the same hooks the routes use
+  const asAdmin = (path, body, fn) => { const b = log.snapshot(true); const r = fn(); if (r.ok) log.adminAction(path, body, b); return r; };
+  const asCaptain = (kind, cap, body, fn) => { const b = log.snapshot(); const r = fn(); if (r.ok) log.captainAction(kind, cap, body, b); return r; };
+
+  asAdmin('settings', {}, () => admin.updateSettings({ autoWindow: 15 }));   // setup: not logged
+  assert.equal(log.listFiles().length, 0);
+
+  asAdmin('start', {}, () => admin.startAuction());
+  asCaptain('opening', A, { player: 'Faker', amount: 5 }, () => bids.placeOpeningBid(A, 'Faker', 5));
+  asCaptain('bid', B, { amount: 8 }, () => bids.placeBid(B, 8));
+  asAdmin('pause', {}, () => admin.pause());
+  asAdmin('settings', {}, () => admin.updateSettings({ openingTimeout: 40 }));
+  asAdmin('resume', {}, () => admin.resume());
+  state.clocks.lastBidTime = 0;                                   // skip the sell cooldown
+  asAdmin('sold', {}, () => admin.sold());                         // Faker → B, B's turn
+  state.clocks.openingDeadline = Date.now() - 1;                   // B lets the turn run out
+  timers.tick();
+  asAdmin('roster/assign', {}, () => admin.assignPlayerToTeam(1, B.id, 9));   // the admin's Team/price edit
+
+  const files = log.listFiles();
+  assert.equal(files.length, 1);
+  const text = log.fileText(files[0].id).text;
+  assert.match(text, /^=== Test Draft — auction log ===\nStarted \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \(German time\) by admin/);
+  assert.match(text, /Teams \(2, in turn order\):\n   1\. A  captain \$5\n   2\. B  captain \$3/);
+  const body = text.split('\n').filter((l) => /^\d\d:\d\d:\d\d  /.test(l)).map((l) => l.slice(10));
+  assert.deepEqual(body, [
+    'TURN       A to open (30s)',
+    'OPENING    A opens Faker at $5',
+    'BID        B $8 on Faker',
+    'ADMIN      paused (bidding on Faker)',
+    'ADMIN      setting opening turn (s): 30 → 40',
+    'ADMIN      resumed',
+    'SOLD       Faker → B for $8 (sold by admin)',
+    'TURN       B to open (40s)',
+    'TIMEOUT    B let the opening turn run out → skipped',
+    'TURN       A to open (40s)',
+    'ADMIN      player Faker: price $8 → $9',
+  ]);
+
+  asAdmin('start', {}, () => admin.startAuction());                // a second run: a second file, the first kept
+  assert.equal(log.listFiles().length, 2);
+  log.clearAll();
+  assert.equal(log.listFiles().length, 0);
+  asAdmin('pause', {}, () => admin.pause());                       // no open file: not logged anywhere
+  assert.equal(log.listFiles().length, 0);
+});

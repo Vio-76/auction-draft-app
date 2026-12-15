@@ -670,13 +670,6 @@ function removePlayerFromTeam(playerId) {
   return ok();
 }
 
-function setPlayerPrice(playerId, price) {
-  const p = playerById(Number(playerId));
-  if (!p) return err('Unknown player.');
-  p.price = Math.max(0, Math.floor(Number(price) || 0));
-  return ok();
-}
-
 /** Admin: reorder the fill-up stack (one place up/down). */
 function moveFillUp(captainId, dir) {
   const r = fillup.move(captainId, dir);
@@ -696,5 +689,5 @@ module.exports = {
   setCaptainLogo, clearCaptainLogo,
   addPlayer, updatePlayer, deletePlayer, importPlayers, clearPool,
   setPlayerImage, clearPlayerImage,
-  assignPlayerToTeam, removePlayerFromTeam, setPlayerPrice,
+  assignPlayerToTeam, removePlayerFromTeam,
 };

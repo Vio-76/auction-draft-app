@@ -415,6 +415,7 @@ function buildAdminState() {
     },
     captains,
     players,
+    logs: require('./auditLog').listFiles(),   // audit log files (download links), newest first
     teamString: buildTeamString(),
   };
 }

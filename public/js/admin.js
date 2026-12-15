@@ -604,6 +604,24 @@ function fillSettingsOnce(s) {
   setVal('set-soldMessageSeconds', s.settings.soldMessageSeconds);
 }
 
+/** Logs card: one download link per log file (a new one per Start auction), newest first. */
+let logsSig = '';
+function renderLogs(s) {
+  const box = document.getElementById('logs-list');
+  if (!box) return;
+  const logs = s.logs || [];
+  const sig = JSON.stringify(logs);
+  if (sig === logsSig) return;
+  logsSig = sig;
+  document.getElementById('logs-clear-btn').disabled = !logs.length;
+  box.innerHTML = logs.length
+    ? '<ul class="logs-list">' + logs.map(function (f) {
+      return '<li><a href="/api/admin/logs/' + f.id + '" download="' + esc(f.name) + '">' + esc(f.name) + '</a>' +
+        '<span class="hint"> · started ' + esc(f.startedAt) + ' · ' + f.lines + ' line' + (f.lines === 1 ? '' : 's') + '</span></li>';
+    }).join('') + '</ul>'
+    : 'No log files yet. A new one starts with every Start auction.';
+}
+
 function renderCaptains(s) {
   const sig = JSON.stringify((s.captains || []).map((c) => [c.id, c.name, c.code, c.price, c.role, c.seat, c.discord, c.teamGroup, c.teamName, c.logo, c.maxBid, c.broke, c.full, c.draftedCount]));
   if (sig === captainsSig) return;
@@ -707,6 +725,7 @@ function onAdminState(state) {
   renderStatus(state);
   fillSettingsOnce(state);
   renderCaptains(state);
+  renderLogs(state);
   syncTiersFromState(false);
   updateTierCounts();
   renderPlayers();

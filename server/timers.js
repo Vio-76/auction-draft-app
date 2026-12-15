@@ -13,15 +13,22 @@ const { STATUS } = require('./config');
 const { markChanged } = require('./bus');
 const turn = require('./logic/turn');
 const sell = require('./logic/sell');
+const log = require('./auditLog');
 
 let interval = null;
 
 function tick() {
   let changed = false;
-  if (turn.autoSkipIfDeadlinePassed()) changed = true;
+  const st = state.settings.status;
+  const before = st === STATUS.OPENING || st === STATUS.BIDDING ? log.snapshot() : null;
+  if (turn.autoSkipIfDeadlinePassed()) {
+    changed = true;
+    log.line('TIMEOUT', (before && before.turnName ? before.turnName : 'The turn-holder') + ' let the opening turn run out → skipped');
+  }
   if (sell.autoSellIfElapsed()) changed = true;
 
   if (changed) {
+    log.changes(before, { saleHow: 'auto-sell, no new bid for ' + state.settings.autoWindow + 's' });
     persistAll();
     markChanged();
     return;

@@ -11,6 +11,7 @@ const { CAPTAIN_LINKS, ROLE_LABELS, fontUrlForTheme } = require('./config');
 const { checkCode, makeCaptainToken, isValidCaptainToken } = require('./auth');
 const payload = require('./payload');
 const bids = require('./logic/bids');
+const log = require('./auditLog');
 
 // Captain session cookie (mirrors the admin cookie in admin.js). Keyed per-captain-id so
 // several captains can be signed in from one browser (e.g. during a dry run).
@@ -67,19 +68,22 @@ function registerRoutes(app) {
 
   // ----- captain actions -----
   // Resolve + auth the captain (via the session cookie), then delegate to the bids logic.
-  function withCaptain(req, res, fn) {
+  function withCaptain(req, res, fn, kind) {
     const { captain } = req.body || {};
     const cap = captainByName(captain);
     if (!cap) return res.json({ ok: false, error: 'Unknown captain.' });
     const token = req.cookies ? req.cookies[capCookie(cap.id)] : '';
     if (!isValidCaptainToken(cap.name, token)) return res.json({ ok: false, error: 'Unauthorized.' });
-    return res.json(fn(cap));
+    const before = log.snapshot();
+    const r = fn(cap);
+    if (r && r.ok) log.captainAction(kind, cap, req.body || {}, before);
+    return res.json(r);
   }
 
-  app.post('/api/bid', (req, res) => withCaptain(req, res, (cap) => bids.placeBid(cap, req.body.amount)));
-  app.post('/api/opening-bid', (req, res) => withCaptain(req, res, (cap) => bids.placeOpeningBid(cap, req.body.player, req.body.amount)));
-  app.post('/api/skip', (req, res) => withCaptain(req, res, (cap) => bids.skipTurn(cap)));
-  app.post('/api/fill-pick', (req, res) => withCaptain(req, res, (cap) => bids.fillPick(cap, req.body.player)));
+  app.post('/api/bid', (req, res) => withCaptain(req, res, (cap) => bids.placeBid(cap, req.body.amount), 'bid'));
+  app.post('/api/opening-bid', (req, res) => withCaptain(req, res, (cap) => bids.placeOpeningBid(cap, req.body.player, req.body.amount), 'opening'));
+  app.post('/api/skip', (req, res) => withCaptain(req, res, (cap) => bids.skipTurn(cap), 'skip'));
+  app.post('/api/fill-pick', (req, res) => withCaptain(req, res, (cap) => bids.fillPick(cap, req.body.player), 'pick'));
 }
 
 module.exports = { registerRoutes };

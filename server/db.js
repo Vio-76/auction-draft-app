@@ -55,6 +55,22 @@ CREATE TABLE IF NOT EXISTS auction (
   highest_bid       INTEGER NOT NULL DEFAULT 0,
   by_captain_id     INTEGER
 );
+
+-- Audit log (server/auditLog.js): one log file per Start auction, one row per action. Written
+-- for humans (downloaded as .txt from the admin page); the app never reads it back for state.
+CREATE TABLE IF NOT EXISTS log_files (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  started_at INTEGER NOT NULL,          -- ms since epoch
+  title      TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS log_lines (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  file_id INTEGER NOT NULL,
+  at      INTEGER NOT NULL,             -- ms since epoch
+  kind    TEXT NOT NULL DEFAULT '',     -- '' = a header line (printed as is)
+  text    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS log_lines_file ON log_lines (file_id, id);
 `;
 
 /** Adds a column to an existing table if it isn't there yet (for DBs created before it). */
