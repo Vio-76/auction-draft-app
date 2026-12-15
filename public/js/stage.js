@@ -105,9 +105,13 @@ function stageScene(state) {
   if (phase === 'FILLUP') return 'fillup';
   if (phase === 'OPENING') return 'opening';
   if (phase === 'BIDDING') return 'bidding';
-  if (phase === 'CLOSED' && !(state.fill && state.fill.paused)) {
-    if (st.opening && st.opening.paused) return 'opening';  // paused while a captain was choosing
-    if (state.liveBid) return 'bidding';                     // paused with a player on the block
+  // Admin pause (CLOSED, the UI says Paused): the paused scene stays up, tagged Paused, unless the
+  // board setting closes the curtain for a pause.
+  const from = phase === 'CLOSED' && state.turn ? state.turn.pausedFrom : '';
+  if (from && !st.closeCurtainOnPause) {
+    if (from === 'OPENING') return 'opening';
+    if (from === 'BIDDING') return 'bidding';
+    if (from === 'FILLUP') return 'fillup';
   }
   return 'pre';
 }
@@ -140,8 +144,9 @@ function renderStage(state) {
 
   if (scene === 'pre') {
     const fillPaused = !!(state.fill && state.fill.paused);
-    setText(document.getElementById('pre-tag'), fillPaused ? 'Fill-up paused' : st.started ? 'Paused' : 'Starting soon');
-    setText(document.getElementById('pre-big'), fillPaused ? 'The fill-up round is paused' : st.started ? 'The auction is paused' : 'The auction is about to begin');
+    const paused = !!turn.pausedFrom || st.started;   // a pause before the first sale still says Paused
+    setText(document.getElementById('pre-tag'), fillPaused ? 'Fill-up paused' : paused ? 'Paused' : 'Starting soon');
+    setText(document.getElementById('pre-big'), fillPaused ? 'The fill-up round is paused' : paused ? 'The auction is paused' : 'The auction is about to begin');
     const next = current || (st.upNext || [])[0] || '';
     let sub = teams.length + ' teams · ' + (st.playerCount || 0) + ' players';
     if (next && !fillPaused) sub += ' · ' + (st.started ? 'next' : 'first') + ' to open: <b>' + esc(next) + '</b>' + teamSuffix(next, true).replace(/<\/?small>/g, '');
@@ -206,9 +211,10 @@ function renderStage(state) {
     setPedestal({ image: m.image, player: m.player }, false);
   } else if (scene === 'fillup') {
     const fu = state.fill || {};
-    const picker = fu.active && fu.order && fu.order[0];
+    const picker = (fu.active || fu.paused) && fu.order && fu.order[0];
+    setText(document.getElementById('fill-tag'), fu.paused ? 'Paused' : 'Fill-up round');
     setText(document.getElementById('fill-name'), picker ? picker.name : 'Fill-up round');
-    let sub = picker ? 'is picking · ' + picker.slots + ' slot' + (picker.slots === 1 ? '' : 's') + ' left' : '';
+    let sub = picker ? (fu.paused ? 'picks next · ' : 'is picking · ') + picker.slots + ' slot' + (picker.slots === 1 ? '' : 's') + ' left' : '';
     const m = state.soldMessage;
     if (m && m.kind === 'pick') sub += (sub ? ' · ' : '') + 'last pick: <b>' + esc(m.player) + '</b> → ' + esc(m.winner);
     setHtml(document.getElementById('fill-sub'), sub);

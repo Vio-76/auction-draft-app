@@ -96,6 +96,10 @@ function render(state) {
     }
   } else if (state.phase === STATUSES.BIDDING) {
     renderRegularBid(root, state);
+  } else if (state.paused) {   // admin pause mid-auction (status CLOSED internally)
+    root.innerHTML = '<div class="waiting">The auction is paused.' +
+      '<span class="state-hint">It continues where it stopped once the admin resumes it.</span></div>' + brokeBox(state);
+    return;
   } else {
     root.innerHTML = '<div class="waiting">Waiting for the next auction…' +
       '<span class="state-hint">While you wait, check out the <b>Auction Rules &amp; Teams page</b> in the bottom-right corner.</span></div>';

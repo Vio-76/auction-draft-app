@@ -33,7 +33,8 @@ const DEFAULT_SETTINGS = {
   openingMessageSeconds: 5,        // how long the opening-bid announcement (with player image) shows
   marker:             -1,          // current turn index into captains (seat order); -1 = none
   theme:              'draftroom',
-  showBidOnBoard:     true,        // show the live bid (player/amount/bidder) on the public board
+  boardTitle:         'Auction Draft', // heading at the top of the board (e.g. "Winter 2026 Tournament Auction Draft")
+  showBidOnBoard:    true,        // show the live bid (player/amount/bidder) on the public board
   showBudgetOnBoard:  true,        // show the per-team available-budget bar on the board team cards
   showTurnOrderOnBoard: true,      // board: show the "Opening Bid Order" section (false = hidden)
   teamIdentityAlways: false,       // board: show team names + logos during the auction (false = only once FINISHED)
@@ -47,7 +48,14 @@ const DEFAULT_SETTINGS = {
   fillOrder:          [],
   fillDone:           [],
   fillQuota:          {},
-  fillPaused:         false,       // the admin paused the fill-up round (status CLOSED); Resume fill-up returns to it
+  // Admin pause (status CLOSED while paused; every UI calls it "Paused"): the phase it paused
+  // (OPENING / BIDDING / FILLUP) and the countdown seconds left (opening turn, or the AUTO sell
+  // window; null = none). Resume returns to that phase and continues the clock. null = not paused.
+  paused:             null,
+  // Set Finished by hand remembers where it was ({ from, seconds }, same shape as paused) so Resume
+  // can undo a mistaken finish. null = a natural finish (or not finished).
+  finishedFrom:       null,
+  closeCurtainOnPause: false,      // board: pausing closes the stage curtain (false = the scene stays, tagged Paused)
 };
 
 // ----- Roles (board grouping + per-team role flags) -----

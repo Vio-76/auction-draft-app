@@ -625,29 +625,31 @@ test('fill-up round: pause keeps the round; phase buttons / Empty teams refused;
   assert.equal(bids.fillPick(A, 'Gold1').ok, true);
   const quota = { ...state.settings.fillQuota };
 
-  assert.equal(admin.closeBidding().ok, true);                       // Pause
+  assert.equal(admin.pause().ok, true);                              // Pause
   assert.equal(state.settings.status, STATUS.CLOSED);
-  assert.equal(state.settings.fillPaused, true);
+  assert.deepEqual(state.settings.paused, { from: STATUS.FILLUP, seconds: null });
+  assert.equal(fillup.isPaused(), true);
   assert.deepEqual(state.settings.fillOrder, [A.id, B.id]);           // order (incl. the reorder) kept
   assert.deepEqual(state.settings.fillQuota, quota);
   assert.equal(bids.fillPick(A, 'Gold2').ok, false);                 // no picking while paused
-  for (const r of [admin.openOpeningBid(), admin.openBidding(), admin.emptyTeams(), admin.skipTurn(),
+  for (const r of [admin.emptyTeams(), admin.skipTurn(), admin.cancelCurrentPlayer(),
     admin.setStatus(STATUS.OPENING), admin.setStatus(STATUS.BIDDING)]) assert.equal(r.ok, false);
   assert.equal(state.settings.status, STATUS.CLOSED);
   assert.equal(admin.moveFillUp(B.id, 'up').ok, true);               // reorder still allowed while paused
   assert.deepEqual(state.settings.fillOrder, [B.id, A.id]);
 
-  assert.equal(admin.resumeFillup().ok, true);                       // Resume fill-up
+  assert.equal(admin.resume().ok, true);                             // Resume
   assert.equal(state.settings.status, STATUS.FILLUP);
-  assert.equal(state.settings.fillPaused, false);
+  assert.equal(state.settings.paused, null);
   assert.deepEqual(state.settings.fillOrder, [B.id, A.id]);
   assert.equal(bids.fillPick(B, 'Gold2').ok, true);
-  assert.equal(admin.resumeFillup().ok, false);                      // nothing paused any more
+  assert.equal(admin.resume().ok, false);                            // nothing paused any more
 
-  admin.closeBidding();                                              // Set Finished ends a paused round
+  admin.pause();                                                     // Set Finished ends a paused round
   assert.equal(admin.setStatus(STATUS.FINISHED).ok, true);
-  assert.equal(state.settings.fillPaused, false);
-  assert.equal(admin.openOpeningBid().ok, true);                     // phase buttons work again afterwards
+  assert.equal(state.settings.paused, null);
+  assert.equal(admin.resume().ok, true);                             // ...and Resume undoes it
+  assert.equal(state.settings.status, STATUS.FILLUP);
 });
 
 // ---------- co-captains ----------
@@ -765,7 +767,7 @@ test('board stage info: opening clock, up next, last sale (with image) and the s
   assert.equal(b.stage.started, true);
   assert.equal(b.soldMessage.image, '/uploads/p1-abcd.jpg');
 
-  assert.equal(admin.closeBidding().ok, true);                 // paused while B is choosing
+  assert.equal(admin.pause().ok, true);                        // paused while B is choosing
   assert.equal(payload.buildBoardState().stage.opening.paused, true);
 });
 
@@ -799,4 +801,162 @@ test('board stage bids: newest first, kept through the sold scene, reset by the 
   const cur = turn.currentTurnCaptain();
   assert.deepEqual(bids.placeOpeningBid(cur, 'Caps', 3), { ok: true });
   assert.deepEqual(payload.buildBoardState().stage.bids, [{ captain: cur.name, bid: 3 }]);
+});
+
+test('board title: admin-editable, whitespace tidied, empty falls back to the default, length capped, survives load', () => {
+  assert.equal(state.settings.boardTitle, 'Auction Draft');
+  assert.equal(admin.updateSettings({ boardTitle: '  Winter 2026   Tournament Auction Draft ' }).ok, true);
+  assert.equal(state.settings.boardTitle, 'Winter 2026 Tournament Auction Draft');
+  load();
+  assert.equal(state.settings.boardTitle, 'Winter 2026 Tournament Auction Draft');
+  assert.equal(admin.updateSettings({ boardTitle: 'x'.repeat(81) }).ok, false);
+  assert.equal(state.settings.boardTitle, 'Winter 2026 Tournament Auction Draft');
+  assert.equal(admin.updateSettings({ boardTitle: '   ' }).ok, true);
+  assert.equal(state.settings.boardTitle, 'Auction Draft');
+});
+
+test('pause / resume: keeps the phase, the clock continues, survives a restart; skip and overrides', () => {
+  setup({ settings: { teamBudget: 100, teamSlots: 2, smallBlind: 1, openingTimeout: 30, autoWindow: 20, sellMode: SELL_MODE.AUTO },
+    captains: [{ name: 'A' }, { name: 'B' }, { name: 'C' }],
+    players: [{ name: 'Faker' }, { name: 'Caps' }] });
+  const [A, B] = state.captains;
+  assert.equal(admin.pause().ok, false);                         // not started: nothing to pause
+  turn.advanceTurn(); persistAll();                              // A is choosing
+  state.clocks.openingDeadline = Date.now() + 12000;             // 12s left on A's turn
+  assert.equal(admin.pause().ok, true);
+  assert.equal(state.settings.status, STATUS.CLOSED);
+  assert.deepEqual(state.settings.paused, { from: STATUS.OPENING, seconds: 12 });
+  assert.equal(admin.pause().ok, false);                         // already paused
+  assert.deepEqual(payload.buildAdminState().pausedRemaining, { kind: 'opening', seconds: 12 });
+  assert.equal(payload.buildBoardState().turn.pausedFrom, STATUS.OPENING);
+  load();                                                        // restart while paused
+  assert.deepEqual(state.settings.paused, { from: STATUS.OPENING, seconds: 12 });
+  assert.equal(admin.resume().ok, true);                         // A again, 12s left
+  assert.equal(state.settings.status, STATUS.OPENING);
+  assert.equal(turn.currentTurnCaptain().name, 'A');
+  assert.equal(turn.openingSecondsRemaining(), 12);
+  assert.equal(state.settings.paused, null);
+  assert.equal(admin.resume().ok, false);                        // not paused any more
+
+  admin.pause();                                                 // Skip while paused: B gets the full time
+  assert.equal(admin.skipTurn().ok, true);
+  assert.equal(admin.resume().ok, true);
+  assert.equal(turn.currentTurnCaptain().name, 'B');
+  assert.equal(turn.openingSecondsRemaining(), 30);
+
+  assert.deepEqual(bids.placeOpeningBid(B, 'Faker', 5), { ok: true });
+  state.clocks.lastBidTime = Date.now() - 15000;                 // 5s of the AUTO window left
+  assert.equal(admin.pause().ok, true);
+  assert.deepEqual(state.settings.paused, { from: STATUS.BIDDING, seconds: 5 });
+  assert.equal(bids.placeBid(A, 6).ok, false);                   // no bids while paused
+  assert.equal(payload.buildBoardState().liveBid.secondsRemaining, 5);
+  assert.equal(payload.buildCaptainState(A).paused, true);
+  assert.equal(admin.resume().ok, true);
+  assert.equal(state.settings.status, STATUS.BIDDING);
+  assert.equal(sell.autoSellSecondsRemaining(), 5);
+  assert.equal(payload.buildCaptainState(A).paused, false);
+
+  admin.pause();                                                 // a phase override ends the pause
+  assert.equal(admin.setStatus(STATUS.FINISHED).ok, true);
+  assert.equal(state.settings.paused, null);
+  assert.equal(admin.pause().ok, false);                         // finished: nothing to pause
+});
+
+test('pause migration: an old fillPaused flag becomes a paused fill-up round', () => {
+  setup({ captains: [{ name: 'A' }] });
+  state.settings.status = STATUS.CLOSED;
+  state.settings.paused = null;
+  state.settings.fillPaused = true;
+  persistAll();
+  load();
+  assert.equal('fillPaused' in state.settings, false);
+  assert.deepEqual(state.settings.paused, { from: STATUS.FILLUP, seconds: null });
+  load();                                                        // the old row is gone: stays migrated
+  assert.equal('fillPaused' in state.settings, false);
+});
+
+test('restart mid-auction comes back paused; Resume gives the full time', () => {
+  setup({ settings: { teamBudget: 100, teamSlots: 2, smallBlind: 1, openingTimeout: 30, autoWindow: 20, sellMode: SELL_MODE.AUTO },
+    captains: [{ name: 'A' }, { name: 'B' }], players: [{ name: 'Faker' }] });
+  assert.equal(admin.pauseAfterRestart(), false);               // not started: nothing to pause
+  turn.advanceTurn(); persistAll();
+  const [A] = state.captains;
+  assert.deepEqual(bids.placeOpeningBid(A, 'Faker', 5), { ok: true });
+  state.clocks.lastBidTime = 0;                                  // what a restart does to the clocks
+  assert.equal(admin.pauseAfterRestart(), true);
+  assert.equal(state.settings.status, STATUS.CLOSED);
+  assert.deepEqual(state.settings.paused, { from: STATUS.BIDDING, seconds: null });
+  assert.equal(admin.pauseAfterRestart(), false);               // already paused: left alone
+  assert.equal(admin.resume().ok, true);
+  assert.equal(state.settings.status, STATUS.BIDDING);
+  assert.equal(sell.autoSellSecondsRemaining(), 20);
+  assert.ok(state.clocks.lastBidTime > 0);                        // the window runs again
+});
+
+test('pause migration: an old-style pause (CLOSED after the start, no pause info) becomes resumable', () => {
+  setup({ settings: { teamBudget: 100, teamSlots: 2, smallBlind: 1, sellMode: SELL_MODE.MANUAL },
+    captains: [{ name: 'A' }, { name: 'B' }], players: [{ name: 'Faker' }] });
+  persistAll(); load();                                          // before the start: CLOSED, marker -1
+  assert.equal(state.settings.paused, null);
+  turn.advanceTurn();
+  const [A] = state.captains;
+  assert.deepEqual(bids.placeOpeningBid(A, 'Faker', 5), { ok: true });
+  state.settings.status = STATUS.CLOSED;                          // what the old Pause did
+  state.settings.paused = null;
+  persistAll(); load();
+  assert.deepEqual(state.settings.paused, { from: STATUS.BIDDING, seconds: null });
+  assert.equal(admin.resume().ok, true);
+  assert.equal(state.settings.status, STATUS.BIDDING);
+  assert.equal(state.auction.highestBid, 5);
+});
+
+test('Set Finished remembers where it was: Resume undoes it; a natural finish has nothing to resume', () => {
+  setup({ settings: { teamBudget: 100, teamSlots: 1, smallBlind: 1, openingTimeout: 30, sellMode: SELL_MODE.MANUAL },
+    captains: [{ name: 'A' }, { name: 'B' }], players: [{ name: 'Faker' }, { name: 'Caps' }, { name: 'Zeus' }] });
+  assert.equal(admin.finish().ok, true);                         // before the start: finished, nothing to resume
+  assert.equal(state.settings.finishedFrom, null);
+  assert.equal(admin.resume().ok, false);
+  admin.startAuction();
+  const [A, B] = state.captains;
+  assert.deepEqual(bids.placeOpeningBid(A, 'Faker', 5), { ok: true });
+  assert.equal(admin.setStatus(STATUS.FINISHED).ok, true);       // mistaken finish mid-bidding
+  assert.equal(state.settings.status, STATUS.FINISHED);
+  assert.deepEqual(state.settings.finishedFrom, { from: STATUS.BIDDING, seconds: null });
+  assert.equal(admin.finish().ok, false);                        // already finished
+  load();                                                        // survives a restart
+  assert.equal(admin.pauseAfterRestart(), false);
+  assert.equal(admin.resume().ok, true);                         // back to bidding on Faker at $5
+  assert.equal(state.settings.status, STATUS.BIDDING);
+  assert.equal(state.auction.highestBid, 5);
+  assert.equal(state.settings.finishedFrom, null);
+  assert.equal(sell.finalizeSaleAndAdvance().ok, true);         // A full → B opens (skips the post-resume sell cooldown)
+  assert.deepEqual(bids.placeOpeningBid(B, 'Caps', 5), { ok: true });
+  // nobody can outbid B (A is full): the opening bid sells at once → B full too → natural finish
+  assert.equal(state.settings.status, STATUS.FINISHED);
+  assert.equal(state.settings.finishedFrom, null);
+  assert.equal(admin.resume().ok, false);
+});
+
+test('Cancel current player: only when paused during bidding; player back to the pool, same captain again', () => {
+  setup({ settings: { teamBudget: 100, teamSlots: 2, smallBlind: 1, openingTimeout: 30, sellMode: SELL_MODE.MANUAL },
+    captains: [{ name: 'A' }, { name: 'B' }], players: [{ name: 'Faker' }, { name: 'Caps' }] });
+  admin.startAuction();
+  const [A, B] = state.captains;
+  assert.deepEqual(bids.placeOpeningBid(A, 'Faker', 5), { ok: true });
+  assert.equal(bids.placeBid(B, 8).ok, true);
+  assert.equal(admin.cancelCurrentPlayer().ok, false);           // not paused: refused
+  admin.pause();
+  assert.equal(admin.cancelCurrentPlayer().ok, true);
+  assert.equal(state.auction.currentPlayerId, null);
+  assert.equal(state.auction.highestBid, 0);
+  assert.deepEqual(state.bidLog.bids, []);
+  assert.equal(state.players.find((p) => p.name === 'Faker').status, PLAYER_STATUS.OPEN);
+  assert.equal(state.settings.status, STATUS.CLOSED);            // still paused...
+  assert.deepEqual(state.settings.paused, { from: STATUS.OPENING, seconds: null });   // ...as A's opening turn
+  assert.equal(admin.cancelCurrentPlayer().ok, false);           // nothing on the block any more
+  assert.equal(payload.buildBoardState().teams.some((t) => t.pricedOut || t.leading), false);
+  assert.equal(admin.resume().ok, true);
+  assert.equal(state.settings.status, STATUS.OPENING);
+  assert.equal(turn.currentTurnCaptain().name, 'A');
+  assert.equal(turn.openingSecondsRemaining(), 30);
 });

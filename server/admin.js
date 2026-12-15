@@ -60,10 +60,9 @@ function registerAdminRoutes(app) {
   // auction control
   post('start',         () => A.startAuction());
   post('skip',          () => A.skipTurn());
-  post('open-bidding',  () => A.openBidding());
-  post('close-bidding', () => A.closeBidding());
-  post('open-opening',  () => A.openOpeningBid());
-  post('resume-fillup', () => A.resumeFillup());
+  post('pause',         () => A.pause());
+  post('cancel-player', () => A.cancelCurrentPlayer());
+  post('resume',        () => A.resume());
   post('sold',          () => A.sold());
   post('empty-teams',   () => A.emptyTeams());
   post('status',        (b) => A.setStatus(b.status));

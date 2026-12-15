@@ -10,7 +10,7 @@
  */
 
 const { db, migrate, transaction } = require('./db');
-const { DEFAULT_SETTINGS } = require('./config');
+const { DEFAULT_SETTINGS, STATUS } = require('./config');
 
 const state = {
   settings: { ...DEFAULT_SETTINGS },
@@ -21,12 +21,32 @@ const state = {
   // the next opening bid, NOT by the sale, so the sold scene can still show who bid what.
   bidLog: { playerId: null, bids: [] },   // bids: [{ captainId, bid }]
   // Ephemeral clocks (were Apps Script script properties) — never persisted.
-  // pausedRemaining: snapshot of the countdown when the admin pauses (display only).
   // lastOpening: snapshot of the most recent opening bid (for the timed announcement banner).
-  clocks: { openingDeadline: 0, lastBidTime: 0, lastSold: null, lastOpening: null, previousSellMode: null, pausedRemaining: null },
+  clocks: { openingDeadline: 0, lastBidTime: 0, lastSold: null, lastOpening: null, previousSellMode: null },
 };
 
 // ----- load -----
+
+/** Older DBs: the old Pause only set status CLOSED and forgot the phase it paused. CLOSED once the
+ *  auction has started (turn marker set) with no pause info is such a pause: a player on the block →
+ *  paused from BIDDING, otherwise from OPENING. The seconds left were never kept, so Resume gives the
+ *  full time. (Before the start the marker is -1: that CLOSED is not a pause.) Runs after the auction
+ *  row is loaded; the next persist stores it. */
+function migrateLegacyPause() {
+  const s = state.settings;
+  if (s.status !== STATUS.CLOSED || s.paused || !(s.marker >= 0)) return;
+  s.paused = { from: state.auction.currentPlayerId ? STATUS.BIDDING : STATUS.OPENING, seconds: null };
+  persistSettings();
+}
+
+/** Older DBs: the fill-up round had its own pause flag (fillPaused). It's now the general
+ *  settings.paused ({ from: 'FILLUP' }); drop the old key, including its stored row. */
+function migrateFillPaused() {
+  if (!('fillPaused' in state.settings)) return;
+  if (state.settings.fillPaused && !state.settings.paused) state.settings.paused = { from: 'FILLUP', seconds: null };
+  delete state.settings.fillPaused;
+  db.prepare("DELETE FROM settings WHERE key = 'fillPaused'").run();
+}
 
 /** Tier price ranges used to be free text (`range`, e.g. "25-30$"); they're now two numbers,
  *  `rangeMin` (floor, display only) and `rangeMax` (ceiling, bids above it are flagged). Convert an
@@ -62,6 +82,7 @@ function load() {
       if (!(key in state.settings)) state.settings[key] = DEFAULT_SETTINGS[key];
     }
     migrateTierRanges();
+    migrateFillPaused();
   }
 
   state.captains = db.prepare('SELECT id, name, code, price, role, seat, discord, team_group AS teamGroup, team_name AS teamName, logo, broke_seq AS brokeSeq, broke_tie AS brokeTie FROM captains ORDER BY seat, id').all();
@@ -76,6 +97,7 @@ function load() {
     const log = a && a.bidLog ? JSON.parse(a.bidLog) : null;
     if (log && Array.isArray(log.bids)) state.bidLog = { playerId: log.playerId ?? null, bids: log.bids };
   } catch { /* bad row: start empty */ }
+  migrateLegacyPause();
 
   return state;
 }

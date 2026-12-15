@@ -30,10 +30,28 @@
        their 250px maximum, so on a 1440p screen the stage and pool line up with the 8 + 8 team grid. */
     .board-shell { position:relative; z-index:1; max-width:2160px; margin:0 auto; padding:30px 22px 56px; }
 
-    .board-head { margin:0 0 18px; }
+    /* Page header: wide-spaced title left, credit right (wraps under the title when narrow), each
+       with a short bar in the card top-strip colour; the bars line up (bottom-aligned row). */
+    .board-head { margin:0 0 34px; display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:14px 24px; }
     .board-title {
-      font-family:var(--font-display); font-weight:var(--display-weight); font-size:34px; line-height:1;
-      letter-spacing:var(--display-spacing); text-transform:var(--display-transform); margin:0;
+      font-family:var(--font-display); font-weight:var(--display-weight); font-size:46px; line-height:1;
+      letter-spacing:.14em; text-transform:var(--display-transform); margin:0;
+    }
+    /* Letter-spacing also adds a gap after the last letter: right-aligned text hangs it past the edge
+       (negative margin) so the letters end flush right. */
+    .board-credit { font-family:var(--font-mono); color:var(--muted); text-align:right; }
+    .board-credit .lb { display:block; font-size:11px; line-height:1.4; letter-spacing:.16em; text-transform:uppercase; margin-right:-.16em; }   /* poster-style credit label */
+    .board-credit .vn { display:inline-block; font-family:var(--font-display); font-weight:var(--display-weight); font-size:30px;
+      line-height:1.1; letter-spacing:.14em; color:var(--ink); margin:6px -.14em 0 0; }
+    /* The bars are exactly as long as the text above them: the board title (whatever the admin set)
+       and the name. Width minus that trailing letter gap (.14em of the text's own size). */
+    .board-title::after, .board-credit .vn::after {
+      content:""; display:block; width:calc(var(--title-w, 100%) - .14em); height:5px; margin-top:14px; border-radius:3px; background:var(--topbar, var(--accent));
+    }
+    @media (max-width:699px) {   /* stacked: credit under the title, left-aligned with it */
+      .board-title { font-size:34px; }
+      .board-credit { text-align:left; }
+      .board-credit .vn::after { display:none; }   /* one bar is enough when stacked */
     }
 
     /* Section header, the same for every section: title, a small muted note (phase, count, badge),
@@ -68,6 +86,7 @@
       transition:transform .6s cubic-bezier(.45,0,.2,1), opacity .25s ease, visibility .25s;
     }
     .turn-flag.show { opacity:1; visibility:visible; }
+    .turn-flag.show { pointer-events:auto; }   /* hoverable for its "choosing a player" label */
     .turn-flag svg { width:18px; height:14px; transition:transform .3s ease; }
     .turn-flag.left svg { transform:scaleX(-1); }   /* snake going back up */
 

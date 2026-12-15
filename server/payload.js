@@ -77,6 +77,7 @@ function buildCaptainState(captain) {
   const result = {
     captain:            captain.name,
     phase,
+    paused:             !!pausedFrom(),   // admin pause mid-auction (status CLOSED) → "Paused", not "waiting"
     sellMode:           s.sellMode,
     currentTurnCaptain,
     isYourTurnToOpen:   !!isYourTurnToOpen,
@@ -212,8 +213,8 @@ function buildBoardState() {
           liveBid.secondsRemaining = sell.autoSellSecondsRemaining();
         } else {
           liveBid.paused = true;
-          liveBid.secondsRemaining = (state.clocks.pausedRemaining && state.clocks.pausedRemaining.kind === 'autosell')
-            ? state.clocks.pausedRemaining.seconds
+          liveBid.secondsRemaining = pausedFrom() === STATUS.BIDDING && typeof s.paused.seconds === 'number'
+            ? s.paused.seconds
             : s.autoWindow;
         }
       }
@@ -227,6 +228,7 @@ function buildBoardState() {
     mode:         s.turnOrder,
     direction:    s.turnDirection === TURN_DIR.UP ? 'UP' : 'DOWN',
     phase:        s.status,
+    pausedFrom:   pausedFrom(),   // the phase under a pause ('' when not paused): the stage keeps that scene
     full:         fullByName,
     broke:        team.brokeByName(),
   };
@@ -269,13 +271,20 @@ function buildBoardState() {
  *  - lastSale: the most recent sale (highest soldSeq; co-captain pre-assignments aren't sales).
  *  - started: whether any player has been sold yet ("Starting soon" vs "Paused" behind the curtain).
  */
+/** The phase an admin pause stopped (OPENING / BIDDING / FILLUP), or '' when not paused. */
+function pausedFrom() {
+  const s = state.settings;
+  return s.status === STATUS.CLOSED && s.paused && s.paused.from ? s.paused.from : '';
+}
+
 function buildStageInfo() {
   const s = state.settings;
   let opening = null;
   if (s.status === STATUS.OPENING) {
     opening = { window: s.openingTimeout, secondsRemaining: turn.openingSecondsRemaining() };
-  } else if (s.status === STATUS.CLOSED && state.clocks.pausedRemaining && state.clocks.pausedRemaining.kind === 'opening') {
-    opening = { window: s.openingTimeout, secondsRemaining: state.clocks.pausedRemaining.seconds, paused: true };
+  } else if (pausedFrom() === STATUS.OPENING) {
+    const secs = s.paused.seconds;
+    opening = { window: s.openingTimeout, secondsRemaining: typeof secs === 'number' ? secs : s.openingTimeout, paused: true };
   }
   let last = null;
   for (const p of state.players) {
@@ -291,6 +300,8 @@ function buildStageInfo() {
     started: !!last,
     playerCount: state.players.length,
     bids: stageBids(),
+    // Board setting: a pause closes the curtain (else the paused scene stays up, tagged Paused).
+    closeCurtainOnPause: !!s.closeCurtainOnPause,
   };
 }
 
@@ -329,7 +340,7 @@ function boardSoldMessage(showTeamName) {
 function buildFillState() {
   const s = state.settings;
   const active = s.status === STATUS.FILLUP;
-  const paused = !active && !!s.fillPaused;            // paused round: frozen order shown, no picking
+  const paused = fillup.isPaused();                    // paused round: frozen order shown, no picking
   // brokeSeq lets the board bracket captains who went broke at the same moment.
   const order = fillup.currentOrder().map((c) => ({ id: c.id, name: c.name, slots: fillup.openSlots(c), brokeSeq: c.brokeSeq || 0 }));
   const out = { active, paused, order };
@@ -381,7 +392,12 @@ function buildAdminState() {
   const openingSecondsRemaining = s.status === STATUS.OPENING ? turn.openingSecondsRemaining() : null;
   const autoSellSecondsRemaining = (s.status === STATUS.BIDDING && s.sellMode === SELL_MODE.AUTO)
     ? sell.autoSellSecondsRemaining() : null;
-  const pausedRemaining = s.status === STATUS.CLOSED ? (state.clocks.pausedRemaining || null) : null;
+  const pf = pausedFrom();
+  // Seconds left when paused — only the clock Resume will actually continue (an AUTO window is
+  // dropped if the sell mode was switched to MANUAL while paused).
+  const clockOn = pf === STATUS.OPENING || (pf === STATUS.BIDDING && s.sellMode === SELL_MODE.AUTO);
+  const pausedRemaining = clockOn && typeof s.paused.seconds === 'number'
+    ? { kind: pf === STATUS.OPENING ? 'opening' : 'autosell', seconds: s.paused.seconds } : null;
 
   return {
     settings: { ...s, turnDirection: s.turnDirection === TURN_DIR.UP ? 'UP' : 'DOWN' },

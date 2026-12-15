@@ -35,6 +35,21 @@ function layoutTeams() {
 }
 window.addEventListener('resize', layoutTeams);
 
+// The mint bar under the board title is as long as the title's text (board.css uses --title-w).
+// CSS alone can't do that once a long title wraps (the box is then as wide as the column), so
+// measure the longest line. Runs once the web font is in, and on resize.
+function fitTitleBar() {
+  const t = document.querySelector('.board-title');
+  if (!t) return;
+  const r = document.createRange();
+  r.selectNodeContents(t);
+  const rights = [...r.getClientRects()].map((x) => x.right);
+  if (rights.length) t.style.setProperty('--title-w', (Math.max(...rights) - t.getBoundingClientRect().left) + 'px');
+}
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitTitleBar);
+fitTitleBar();
+window.addEventListener('resize', fitTitleBar);
+
 function render(state) {
   const root = document.getElementById('board');
   if (!state) return;
@@ -104,6 +119,7 @@ function renderTurnFlag(turn, suppress) {
     turnFlag = el('div', 'turn-flag');
     turnFlag.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg>';
     turnFlag.setAttribute('aria-hidden', 'true');   // the turn order list already says this
+    turnFlag.dataset.tip = 'choosing a player';     // instant hover label (same as the crowns), in every phase
   }
   if (turnFlag.parentNode !== root) root.appendChild(turnFlag);   // showMessage() wipes #board
   const phase = turn && turn.phase;

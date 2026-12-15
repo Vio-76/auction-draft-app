@@ -30,6 +30,7 @@ function registerRoutes(app) {
   // ----- spectator board -----
   app.get('/board', (req, res) => {
     res.render('board', {
+      boardTitle: state.settings.boardTitle || 'Auction Draft',
       theme: state.settings.theme,
       fontUrl: fontUrlForTheme(state.settings.theme),
       rolesJson: rolesJson(),

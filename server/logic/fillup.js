@@ -37,7 +37,11 @@ function openSlots(captain) {
 
 /** The round is running or paused (its order, done list and quotas are frozen either way). */
 function inRound() {
-  return state.settings.status === STATUS.FILLUP || !!state.settings.fillPaused;
+  return state.settings.status === STATUS.FILLUP || isPaused();
+}
+/** The admin paused the fill-up round (status CLOSED). */
+function isPaused() {
+  return state.settings.status === STATUS.CLOSED && !!(state.settings.paused && state.settings.paused.from === STATUS.FILLUP);
 }
 
 /** The stack as it stands: during the round (running or paused) the stored order; before that, the
@@ -134,21 +138,6 @@ function reset() {
   state.settings.fillOrder = [];
   state.settings.fillDone = [];
   state.settings.fillQuota = {};
-  state.settings.fillPaused = false;
-}
-
-/** Admin: pause a running round (keeps its order, done list and quotas). Caller sets CLOSED. */
-function pause() {
-  if (state.settings.status === STATUS.FILLUP) state.settings.fillPaused = true;
-}
-
-/** Admin: return to a paused round, then settle (admin edits while paused may have filled teams). */
-function resume() {
-  if (!state.settings.fillPaused) return { ok: false, error: 'There is no paused fill-up round.' };
-  state.settings.fillPaused = false;
-  state.settings.status = STATUS.FILLUP;
-  settle();
-  return { ok: true };
 }
 
 /**
@@ -219,8 +208,7 @@ function move(captainId, dir) {
 
 module.exports = {
   inRound,
-  pause,
-  resume,
+  isPaused,
   compareFillOrder, openSlots, currentOrder, currentPicker,
   isBasePlayer, tiersAboveBase, computeQuotas, quotaLeft, isEligible, eligiblePlayers, pickGroups,
   reset, start, settle, pick, move,

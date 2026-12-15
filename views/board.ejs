@@ -15,7 +15,8 @@
 <body data-theme="<%= theme %>">
   <div class="board-shell">
     <div class="board-head">
-      <h1 class="board-title">Auction Draft</h1>
+      <h1 class="board-title"><%= boardTitle %></h1>
+      <span class="board-credit"><span class="lb">Designed by</span><b class="vn">Vio</b></span>
     </div>
 
     <%- include('partials/info-panel', { infoSections: infoSections, links: [] }) %>

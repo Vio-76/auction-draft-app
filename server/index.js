@@ -16,6 +16,11 @@ const { registerAdminRoutes } = require('./admin');
 const { UPLOADS_DIR } = require('./uploads');
 
 load();
+// The countdowns live only in memory: a server coming back mid-auction (crash, redeploy) would
+// sit with frozen clocks. It comes back paused instead; the admin resumes when everyone is back.
+if (require('./adminActions').pauseAfterRestart()) {
+  console.log('Restarted mid-auction: the auction is paused. Resume it from the admin page.');
+}
 
 const app = express();
 app.set('view engine', 'ejs');

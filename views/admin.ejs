@@ -34,9 +34,12 @@
       <!-- Fill-up order (#7): projected while captains go broke; reorderable during the fill-up round. -->
       <div class="fill-admin" id="fill-admin" hidden></div>
       <div class="btn-row">
-        <button class="btn" onclick="adminAction('start', {}, 'Start the auction? This clears in-flight bidding and starts from the first captain.')">Start auction</button>
+        <button class="btn" id="pause-btn" onclick="togglePause()" disabled>⏸ Pause</button>
+        <button class="btn" onclick="startAuction()">Start auction</button>
+        <button class="btn btn-danger" id="empty-teams-btn" onclick="adminAction('empty-teams', {}, 'Empty all teams? Every drafted player returns to the pool (captains and co-captains stay). The turn order is not changed — use Start auction to begin again.')">Empty teams</button>
         <button class="btn" id="skip-btn" onclick="adminAction('skip')">Skip Turn</button>
-        <button class="btn btn-danger" id="empty-teams-btn" onclick="adminAction('empty-teams', {}, 'Empty all teams? Every drafted player returns to the pool (captains stay). The turn order is not changed — use Start auction to begin again.')">Empty teams</button>
+        <button class="btn" id="cancel-player-btn" onclick="cancelPlayer()" disabled>Cancel current player</button>
+        <button class="btn" onclick="adminAction('status', {status:'FINISHED'})">Set Finished</button>
       </div>
     </section>
 
@@ -51,6 +54,9 @@
           <button type="button" class="set-tab" role="tab" data-tab="3" onclick="selectSettingsTab(3)">Turns &amp; selling</button>
         </div>
         <div class="form-grid set-pane on" role="tabpanel" data-tab="0">
+          <label>Board title
+            <input type="text" id="set-boardTitle" maxlength="80" placeholder="Auction Draft">
+          </label>
           <label>Theme
             <select id="set-theme">
               <option>draftroom</option><option>auctionhouse</option><option>terminal</option>
@@ -71,6 +77,9 @@
           </label>
           <label>Hide team names on board
             <select id="set-showTeamNameOnBoard"><option value="true">No</option><option value="false">Yes (logo only)</option></select>
+          </label>
+          <label>Close stage curtain when paused
+            <select id="set-closeCurtainOnPause"><option value="false">No (scene stays, tagged Paused)</option><option value="true">Yes</option></select>
           </label>
           <label>Show opening bid order on board
             <select id="set-showTurnOrderOnBoard"><option value="true">Show</option><option value="false">Hide</option></select>
@@ -106,18 +115,6 @@
       </section>
 
       <div>
-        <!-- Status -->
-        <section class="card">
-          <h2>Status</h2>
-          <div class="btn-col">
-            <button class="btn" onclick="adminAction('close-bidding')">Pause (close)</button>
-            <button class="btn" id="open-opening-btn" onclick="adminAction('open-opening')">Set Opening Bid Phase</button>
-            <button class="btn" id="open-bidding-btn" onclick="adminAction('open-bidding')">Set Bidding Phase</button>
-            <button class="btn" id="resume-fill-btn" onclick="adminAction('resume-fillup')" disabled title="Only while a fill-up round is paused">▶ Resume fill-up</button>
-            <button class="btn" onclick="adminAction('status', {status:'FINISHED'})">Set Finished</button>
-          </div>
-        </section>
-
         <!-- Tiers (per-tier minimum opening bid) -->
         <section class="card">
           <div class="card-head">

@@ -127,16 +127,35 @@ function selectSettingsTab(i) {
   document.querySelectorAll('.set-tab, .set-pane').forEach((e) => e.classList.toggle('on', e.dataset.tab === String(i)));
 }
 
+/** The Status card's Pause / Resume toggle. */
+let pausedNow = false;
+/** Start auction: confirm first, and say so when teams still hold drafted players (from an earlier
+ *  run: Start keeps them; Empty teams is separate). Co-captains don't count, Empty teams keeps them too. */
+function startAuction() {
+  const n = ((STATE && STATE.players) || []).filter((p) => p.status === 'sold' && !p.coCaptain).length;
+  adminAction('start', {}, 'Start the auction? This clears in-flight bidding and starts from the first captain.' +
+    (n ? ' ' + n + (n === 1 ? ' player is' : ' players are') + ' already in teams.' : ''));
+}
+
+function togglePause() { adminAction(pausedNow ? 'resume' : 'pause'); }
+let cancelPlayerName = '';
+function cancelPlayer() {
+  if (!cancelPlayerName) return;
+  adminAction('cancel-player', {}, 'Cancel the bidding on ' + cancelPlayerName + '? The player goes back to the pool, the bids on it are dropped, and the same captain chooses again. The auction stays paused until you press Resume.');
+}
+
 function saveSettings() {
   const patch = {
     sellMode: val('set-sellMode'), turnOrder: val('set-turnOrder'),
     turnDirection: val('set-turnDirection'), poolOrder: val('set-poolOrder'),
     theme: val('set-theme'),
+    boardTitle: val('set-boardTitle'),
     showBidOnBoard: val('set-showBidOnBoard') === 'true',
     showBudgetOnBoard: val('set-showBudgetOnBoard') === 'true',
     showTurnOrderOnBoard: val('set-showTurnOrderOnBoard') === 'true',
     teamIdentityAlways: val('set-teamIdentityAlways') === 'true',
     showTeamNameOnBoard: val('set-showTeamNameOnBoard') === 'true',
+    closeCurtainOnPause: val('set-closeCurtainOnPause') === 'true',
     smallBlind: numVal('set-smallBlind'), teamBudget: numVal('set-teamBudget'),
     // The field is the team size incl. the captain; stored as player slots (excl. the captain).
     teamSlots: numVal('set-teamSlots') - 1, openingTimeout: numVal('set-openingTimeout'),
@@ -475,7 +494,7 @@ function setVal(id, v) { const e = document.getElementById(id); if (e) e.value =
 function renderStatus(s) {
   const a = s.auction || {};
   const cells = [
-    ['Phase', '<span class="pill ' + s.phase + '">' + s.phase + '</span>'],
+    ['Phase', '<span class="pill ' + s.phase + '">' + (s.phase === 'CLOSED' ? 'PAUSED' : s.phase) + '</span>'],   // CLOSED is internal; the UI says Paused
     ['Turn', esc(s.currentTurnCaptain || '—')],
     ['On the block', esc(a.player || '—')],
     ['Highest bid', a.player ? ('$' + a.highestBid + (a.byCaptain ? ' · ' + esc(a.byCaptain) : '')) : '—'],
@@ -506,16 +525,30 @@ function renderStatus(s) {
 
   const soldBtn = document.getElementById('sold-btn');
   if (soldBtn) soldBtn.disabled = !s.soldArmed;
-  // Resume fill-up: always shown; usable (and accent-coloured) only while a fill-up round is paused.
-  const resumeBtn = document.getElementById('resume-fill-btn');
-  if (resumeBtn) {
-    const canResume = !!(s.fill && s.fill.paused);
-    resumeBtn.disabled = !canResume;
-    resumeBtn.classList.toggle('btn-accent', canResume);
+  // Pause / Resume toggle (like a video player): Pause while opening, bidding or fill-up runs; Resume
+  // (accent) while paused, or after a manual Set Finished (it remembered where it was); greyed out
+  // before the start and after a natural finish.
+  const set = s.settings || {};
+  const pauseBtn = document.getElementById('pause-btn');
+  if (pauseBtn) {
+    pausedNow = !!((s.phase === 'CLOSED' && set.paused) || (s.phase === 'FINISHED' && set.finishedFrom));
+    const running = s.phase === 'OPENING' || s.phase === 'BIDDING' || s.phase === 'FILLUP';
+    pauseBtn.textContent = pausedNow ? '▶ Resume' : '⏸ Pause';
+    pauseBtn.disabled = !pausedNow && !running;
+    pauseBtn.classList.toggle('btn-accent', pausedNow);
+    pauseBtn.title = pausedNow ? (s.phase === 'FINISHED' ? 'Undo Set Finished: continue where it was' : 'Continue where it was paused')
+      : running ? '' : 'Nothing running to pause';
+  }
+  // Cancel current player: only while paused during bidding.
+  const cancelBtn = document.getElementById('cancel-player-btn');
+  if (cancelBtn) {
+    cancelPlayerName = s.phase === 'CLOSED' && set.paused && set.paused.from === 'BIDDING' && s.auction ? s.auction.player : '';
+    cancelBtn.disabled = !cancelPlayerName;
+    cancelBtn.title = cancelPlayerName ? '' : 'Pause the auction during bidding first';
   }
   // Not usable during the fill-up round (running or paused) — the server refuses them too.
   const inFill = !!(s.fill && (s.fill.active || s.fill.paused));
-  for (const id of ['skip-btn', 'empty-teams-btn', 'open-opening-btn', 'open-bidding-btn']) {
+  for (const id of ['skip-btn', 'empty-teams-btn']) {
     const b = document.getElementById(id);
     if (b) { b.disabled = inFill; b.title = inFill ? 'Not during the fill-up round' : ''; }
   }
@@ -533,7 +566,7 @@ function renderFillAdmin(s) {
   const live = fill.active || fill.paused;   // the round's frozen order: reorderable, shows who's done
   let html = '<div class="fill-admin-head"><b>Fill-up order</b> <span class="hint">' +
     (fill.active ? 'top picks next · reorder with ↑/↓ · pick for a captain with Assign'
-      : fill.paused ? 'paused · continue with Resume fill-up'
+      : fill.paused ? 'paused · continue with Resume'
         : 'projected — the order is fixed when the fill-up round starts') + '</span></div><ol class="fill-admin-list">';
   order.forEach(function (c, i) {
     html += '<li><span class="fa-name">' + esc(c.name) + '</span><span class="tag">' + c.slots + ' slot' + (c.slots === 1 ? '' : 's') + '</span>' +
@@ -554,11 +587,13 @@ function fillSettingsOnce(s) {
   setVal('set-turnDirection', s.settings.turnDirection);
   setVal('set-poolOrder', s.settings.poolOrder);
   setVal('set-theme', s.settings.theme);
+  setVal('set-boardTitle', s.settings.boardTitle || 'Auction Draft');
   setVal('set-showBidOnBoard', String(s.settings.showBidOnBoard));
   setVal('set-showBudgetOnBoard', String(s.settings.showBudgetOnBoard));
   setVal('set-showTurnOrderOnBoard', String(s.settings.showTurnOrderOnBoard !== false));
   setVal('set-teamIdentityAlways', String(s.settings.teamIdentityAlways));
   setVal('set-showTeamNameOnBoard', String(s.settings.showTeamNameOnBoard));
+  setVal('set-closeCurtainOnPause', String(!!s.settings.closeCurtainOnPause));
   setVal('set-smallBlind', s.settings.smallBlind);
   setVal('set-teamBudget', s.settings.teamBudget);
   setVal('set-teamSlots', s.settings.teamSlots + 1);   // team size = captain + player slots

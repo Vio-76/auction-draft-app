@@ -21,8 +21,10 @@ const sell = require('./logic/sell');
 const fillup = require('./logic/fillup');
 
 function commit() {
-  // The paused-countdown snapshot is only meaningful while CLOSED; clear it on resume.
-  if (state.settings.status !== STATUS.CLOSED) state.clocks.pausedRemaining = null;
+  // The pause only means something while CLOSED: anything that moved the status on (Resume, a phase
+  // override, Start auction, Set Finished) ends it.
+  if (state.settings.status !== STATUS.CLOSED) state.settings.paused = null;
+  if (state.settings.status !== STATUS.FINISHED) state.settings.finishedFrom = null;
   // Admin edits (prices, rosters, pool, budget, tiers) can make captains go broke or stop being broke.
   team.updateBrokeState();
   // Fill-up round: a hand-assigned player can complete a team (take it off the stack) or end the round.
@@ -63,48 +65,125 @@ function skipTurn() {
   }
   turn.skipMarker();
   turn.setOpeningDeadline();
+  // Paused while a captain was choosing: the next captain gets the full opening time on Resume.
+  const p = state.settings.paused;
+  if (state.settings.status === STATUS.CLOSED && p && p.from === STATUS.OPENING) p.seconds = null;
   return ok();
 }
 
 /** Phase buttons and Empty teams don't apply to the fill-up round (running or paused). */
-const FILLUP_BLOCKED = 'Not during the fill-up round. Use Resume fill-up, Set Finished, or Start auction.';
+const FILLUP_BLOCKED = 'Not during the fill-up round. Use Resume, Set Finished, or Start auction.';
 
-function openBidding() {
-  if (fillup.inRound()) return err(FILLUP_BLOCKED);
-  state.settings.status = STATUS.BIDDING;
-  sell.setLastBidTime();         // treat reopening as a fresh bid (restarts cooldown/window)
-  return ok();
+
+/** Pause (the admin's Pause / Resume toggle): remember the phase and how much of its countdown was
+ *  left (opening turn, or the AUTO sell window), then stop everything (status CLOSED: no bids, no
+ *  auto-skip, no auto-sell). Kept in settings so a restart keeps the pause. */
+const PAUSABLE = [STATUS.OPENING, STATUS.BIDDING, STATUS.FILLUP];
+/** Where the auction is right now, as a resume point: { from, seconds } for a running phase (with
+ *  the countdown left), the stored pause while paused, null when there's nothing to return to. */
+function resumePoint() {
+  const s = state.settings;
+  if (s.status === STATUS.CLOSED) return s.paused ? { ...s.paused } : null;
+  if (!PAUSABLE.includes(s.status)) return null;
+  let seconds = null;
+  if (s.status === STATUS.OPENING) seconds = turn.openingSecondsRemaining();
+  else if (s.status === STATUS.BIDDING && s.sellMode === SELL_MODE.AUTO) seconds = sell.autoSellSecondsRemaining();
+  return { from: s.status, seconds };
 }
-
-function closeBidding() {        // pause
-  // Snapshot how much of the live countdown was left, so the admin can see it while paused.
-  // (Logic is unchanged: the deadline is still cleared and restarts fresh on resume.)
-  let pr = null;
-  if (state.settings.status === STATUS.OPENING) {
-    pr = { kind: 'opening', seconds: turn.openingSecondsRemaining() };
-  } else if (state.settings.status === STATUS.BIDDING && state.settings.sellMode === SELL_MODE.AUTO) {
-    pr = { kind: 'autosell', seconds: sell.autoSellSecondsRemaining() };
-  }
-  state.clocks.pausedRemaining = pr;
-  fillup.pause();                // pausing the fill-up round keeps it resumable
-  state.settings.status = STATUS.CLOSED;
+function stopClocks() {
   sell.clearLastBidTime();
   turn.clearOpeningDeadline();
+}
+
+function pause() {
+  const from = state.settings.status;
+  if (!PAUSABLE.includes(from)) {
+    return err(from === STATUS.CLOSED ? 'The auction is already paused.' : 'There is nothing running to pause.');
+  }
+  state.settings.paused = resumePoint();
+  state.settings.status = STATUS.CLOSED;
+  stopClocks();
   return ok();
 }
 
-function openOpeningBid() {
-  if (fillup.inRound()) return err(FILLUP_BLOCKED);
-  state.settings.status = STATUS.OPENING;
-  turn.setOpeningDeadline();
+/** Set Finished (admin): end the auction now. It remembers where it was (the running phase, or the
+ *  pause) in settings.finishedFrom, so Resume can bring a mistaken finish back. A natural finish
+ *  (all teams done) has no finishedFrom: nothing to resume. */
+function finish() {
+  const s = state.settings;
+  if (s.status === STATUS.FINISHED) return err('The auction is already finished.');
+  s.finishedFrom = resumePoint();
+  s.status = STATUS.FINISHED;   // commit() ends a pause
+  stopClocks();
   return ok();
 }
 
-function resumeFillup() {
-  const r = fillup.resume();
-  if (!r.ok) return err(r.error);
+/** Cancel current player (admin, only when paused during bidding): the player goes back to the
+ *  pool, the bids on it are dropped, and the same captain gets to choose again. Stays paused (now
+ *  as that captain's opening turn, full time on Resume), so the admin can explain first. */
+function cancelCurrentPlayer() {
+  const s = state.settings;
+  const p = s.status === STATUS.CLOSED ? s.paused : null;
+  if (!p || p.from !== STATUS.BIDDING || !state.auction.currentPlayerId) {
+    return err('Pause the auction during bidding first.');
+  }
+  team.clearAuctionBlock();
+  state.bidLog = { playerId: null, bids: [] };
+  state.clocks.lastOpening = null;   // drop an opening announcement that may still be showing
+  s.paused = { from: STATUS.OPENING, seconds: null };
   return ok();
 }
+
+/** Boot (index.js): the countdowns (opening deadline, AUTO sell window) aren't persisted, so a
+ *  server that comes back up in OPENING / BIDDING / FILLUP would show frozen clocks that never run
+ *  out. Turn that into a pause instead. The time left before the restart is unknown, so Resume
+ *  gives the turn / sell window its full time (seconds: null). Returns whether it paused. */
+function pauseAfterRestart() {
+  const from = state.settings.status;
+  if (!PAUSABLE.includes(from)) return false;
+  state.settings.paused = { from, seconds: null };
+  state.settings.status = STATUS.CLOSED;
+  commit();
+  return true;
+}
+
+/** Resume: back to the paused phase, the countdown continuing from where it stopped. Admin edits
+ *  made while paused are respected: a turn-holder who can no longer open passes the turn on, a
+ *  block emptied in the meantime starts the next turn, and the fill-up round settles (commit). */
+function resume() {
+  const s = state.settings;
+  // Paused, or finished by hand (Set Finished remembered where it was).
+  const p = s.status === STATUS.CLOSED ? s.paused : s.status === STATUS.FINISHED ? s.finishedFrom : null;
+  if (!p) return err('The auction isn\'t paused.');
+  s.paused = null;
+  s.finishedFrom = null;
+  if (p.from === STATUS.OPENING) {
+    const cur = turn.currentTurnCaptain();
+    if (!cur || team.isCaptainFull(cur) || team.isCaptainBroke(cur)) {
+      turn.advanceTurn();
+    } else {
+      state.settings.status = STATUS.OPENING;
+      const secs = typeof p.seconds === 'number' ? p.seconds : state.settings.openingTimeout;
+      state.clocks.openingDeadline = Date.now() + secs * 1000;
+    }
+  } else if (p.from === STATUS.BIDDING) {
+    if (!state.auction.currentPlayerId) {
+      turn.advanceTurn();
+    } else {
+      state.settings.status = STATUS.BIDDING;
+      if (state.settings.sellMode === SELL_MODE.AUTO && typeof p.seconds === 'number') {
+        // Re-anchor the last bid so exactly p.seconds of the sell window remain.
+        state.clocks.lastBidTime = Date.now() - (state.settings.autoWindow - p.seconds) * 1000;
+      } else {
+        sell.setLastBidTime();   // MANUAL (or switched to AUTO while paused): a fresh window
+      }
+    }
+  } else if (p.from === STATUS.FILLUP) {
+    state.settings.status = STATUS.FILLUP;   // commit() settles it (admin edits while paused)
+  }
+  return ok();
+}
+
 
 function sold() {
   if (state.settings.status !== STATUS.BIDDING) return err("Nothing to sell — bidding isn't open.");
@@ -114,17 +193,13 @@ function sold() {
   return ok();
 }
 
+/** The general status route: only Pause (CLOSED) and Set Finished. No forced OPENING / BIDDING:
+ *  forcing a phase skipped the turn logic (e.g. bidding with no player on the block); Resume, Start
+ *  auction and Cancel current player cover what those were used for. */
 function setStatus(status) {
-  const allowed = [STATUS.OPENING, STATUS.BIDDING, STATUS.CLOSED, STATUS.FINISHED];
-  if (!allowed.includes(status)) return err('Invalid status.');
-  if (status === STATUS.FINISHED) state.settings.fillPaused = false;
-  else if (status === STATUS.CLOSED) fillup.pause();
-  else if (fillup.inRound()) return err(FILLUP_BLOCKED);
-  state.clocks.pausedRemaining = null;   // manual override isn't a timed pause
-  state.settings.status = status;
-  if (status === STATUS.OPENING) turn.setOpeningDeadline();
-  if (status === STATUS.BIDDING) sell.setLastBidTime();
-  return ok();
+  if (status === STATUS.CLOSED) return pause();
+  if (status === STATUS.FINISHED) return finish();
+  return err('Invalid status.');
 }
 
 /**
@@ -144,6 +219,8 @@ function emptyTeams() {
 // ----- settings -----
 
 const NUMERIC_SETTINGS = ['smallBlind', 'teamBudget', 'teamSlots', 'openingTimeout', 'autoWindow', 'soldCooldown', 'openingMessageSeconds', 'soldMessageSeconds'];
+
+const MAX_BOARD_TITLE = 80;
 
 function updateSettings(patch) {
   if (!patch || typeof patch !== 'object') return err('No settings provided.');
@@ -167,6 +244,10 @@ function updateSettings(patch) {
       state.settings.turnDirection = (raw === 'UP' || raw === -1) ? TURN_DIR.UP : TURN_DIR.DOWN;
     } else if (key === 'theme') {
       state.settings.theme = THEME_FONT_URLS[raw] ? raw : 'draftroom';
+    } else if (key === 'boardTitle') {
+      const t = String(raw ?? '').replace(/\s+/g, ' ').trim();
+      if (t.length > MAX_BOARD_TITLE) return err(`The board title is limited to ${MAX_BOARD_TITLE} characters.`);
+      state.settings.boardTitle = t || 'Auction Draft';   // empty -> back to the default
     } else if (key === 'showBidOnBoard') {
       state.settings.showBidOnBoard = (raw === true || raw === 'true' || raw === 1 || raw === '1' || raw === 'on');
     } else if (key === 'showBudgetOnBoard') {
@@ -177,6 +258,8 @@ function updateSettings(patch) {
       state.settings.teamIdentityAlways = (raw === true || raw === 'true' || raw === 1 || raw === '1' || raw === 'on');
     } else if (key === 'showTeamNameOnBoard') {
       state.settings.showTeamNameOnBoard = (raw === true || raw === 'true' || raw === 1 || raw === '1' || raw === 'on');
+    } else if (key === 'closeCurtainOnPause') {
+      state.settings.closeCurtainOnPause = (raw === true || raw === 'true' || raw === 1 || raw === '1' || raw === 'on');
     }
     // unknown keys ignored
   }
@@ -586,9 +669,11 @@ function moveFillUp(captainId, dir) {
 }
 
 module.exports = {
-  resumeFillup,
+  pause,
+  resume,
+  pauseAfterRestart,
   moveFillUp,
-  startAuction, skipTurn, openBidding, closeBidding, openOpeningBid,
+  startAuction, skipTurn, finish, cancelCurrentPlayer,
   sold, setStatus, emptyTeams,
   updateSettings, setTiers,
   addCaptain, updateCaptain, deleteCaptain, importCaptains, moveCaptain,
