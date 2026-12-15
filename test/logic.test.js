@@ -580,7 +580,14 @@ test('fill-up round: admin assign counts against the quota; admin can reorder th
   assert.equal(state.settings.fillQuota[t.master], 0);
   assert.equal(admin.assignPlayerToTeam(2, C.id, 0).ok, true);       // and Silver1 → C full
   assert.deepEqual(state.settings.fillOrder, [A.id, B.id]);
+  assert.deepEqual(state.settings.fillDone, [C.id]);
   assert.equal(state.settings.status, STATUS.FILLUP);
+
+  assert.equal(admin.removePlayerFromTeam(2).ok, true);              // unassign from done C: C rejoins at the bottom
+  assert.deepEqual(state.settings.fillOrder, [A.id, B.id, C.id]);
+  assert.deepEqual(state.settings.fillDone, []);
+  assert.equal(admin.assignPlayerToTeam(2, C.id, 0).ok, true);       // full again → done again
+  assert.deepEqual(state.settings.fillOrder, [A.id, B.id]);
 
   assert.equal(bids.fillPick(A, 'Gold1').ok, true);                 // last pickable player taken
   assert.equal(state.settings.status, STATUS.FINISHED);              // nothing left → finished with empty slots
@@ -959,4 +966,67 @@ test('Cancel current player: only when paused during bidding; player back to the
   assert.equal(state.settings.status, STATUS.OPENING);
   assert.equal(turn.currentTurnCaptain().name, 'A');
   assert.equal(turn.openingSecondsRemaining(), 30);
+});
+
+test('Start auction is a new run: teams kept, run + bidding memory cleared', () => {
+  setup({ settings: { teamBudget: 10, teamSlots: 2, smallBlind: 1, sellMode: SELL_MODE.MANUAL },
+    captains: [{ name: 'A' }, { name: 'B' }], players: [{ name: 'Faker' }, { name: 'Caps' }, { name: 'Co' }] });
+  const [A, B] = state.captains;
+  assert.equal(admin.assignPlayerToTeam(3, B.id, 2, true).ok, true);   // Co: B's co-captain
+  admin.startAuction();                                                // first (test) run
+  assert.deepEqual(bids.placeOpeningBid(A, 'Faker', 10), { ok: true }); // nobody can outbid: sold at once, A broke
+  assert.ok(A.brokeSeq > 0);
+  assert.ok(state.players[0].soldSeq > 0);
+  admin.pause();
+
+  assert.equal(admin.startAuction().ok, true);                         // new run
+  const faker = state.players[0], co = state.players[2];
+  assert.equal(faker.status, PLAYER_STATUS.SOLD);                      // teams kept (pre-filled tests)
+  assert.equal(faker.captainId, A.id);
+  assert.equal(faker.soldSeq, 0);                                      // ...as pre-assigned, not a sale of this run
+  assert.equal(payload.buildBoardState().stage.lastSale, null);
+  assert.equal(co.status, PLAYER_STATUS.SOLD);
+  assert.equal(A.brokeSeq, 1);                                         // still broke: re-stamped from scratch
+  assert.equal(state.settings.paused, null);
+  assert.deepEqual(state.bidLog.bids, []);
+  assert.equal(state.clocks.lastSold, null);
+  assert.equal(state.settings.status, STATUS.OPENING);
+  assert.equal(turn.currentTurnCaptain().name, 'B');                // A (kept team) is broke: skipped
+});
+
+test('broke order before the fill-up round: admin can reorder the projected stack', () => {
+  setup({ settings: { teamBudget: 10, teamSlots: 3, smallBlind: 1 },
+    captains: [{ name: 'A' }, { name: 'B' }, { name: 'C' }, { name: 'D' }],
+    players: [{ name: 'p1' }, { name: 'p2' }, { name: 'p3' }, { name: 'p4' }, { name: 'p5' }] });
+  const [A, B, C, D] = state.captains;
+  const names = () => fillup.currentOrder().map((c) => c.name);
+  A.brokeSeq = 1; B.brokeSeq = 2; C.brokeSeq = 2;                // A first, then B + C together
+  for (const c of [A, B, C]) state.players.push({ id: 100 + c.id, name: 'x' + c.id, role: '', status: PLAYER_STATUS.SOLD, captainId: c.id, price: 10 });
+  const before = names();
+  assert.deepEqual(before.slice(2), ['A']);                      // went broke first → picks last
+  assert.equal(admin.moveFillUp(A.id, 'up').ok, true);           // A up one
+  const after = names();
+  assert.equal(after[1], 'A');
+  assert.equal(after[2], before[1]);
+  assert.equal(admin.moveFillUp(after[0] === 'B' ? B.id : C.id, 'up').ok, true);   // top can't go higher: no-op
+  assert.deepEqual(names(), after);
+  assert.equal(admin.moveFillUp(D.id, 'up').ok, false);          // D isn't broke: not in the stack
+  // D goes broke later: lands on top, the manual order below stays
+  state.players.push({ id: 200, name: 'xD', role: '', status: PLAYER_STATUS.SOLD, captainId: D.id, price: 10 });
+  team.updateBrokeState();
+  assert.deepEqual(names(), ['D', ...after]);
+});
+
+test('admin assign: joining a team is a draft (bottom slot); editing on the same team keeps the slot', () => {
+  setup({ settings: { teamBudget: 100, teamSlots: 3, smallBlind: 1 },
+    captains: [{ name: 'A' }, { name: 'B' }], players: [{ name: 'p1' }, { name: 'p2' }, { name: 'p3' }, { name: 'p4' }] });
+  const [A, B] = state.captains;
+  const roster = (c) => require('../server/state').draftedPlayers(c.id).map((p) => p.name);
+  admin.assignPlayerToTeam(1, A.id, 5); admin.assignPlayerToTeam(2, A.id, 5);   // A: p1, p2
+  admin.assignPlayerToTeam(3, B.id, 5); admin.assignPlayerToTeam(4, B.id, 5);   // B: p3, p4
+  assert.equal(admin.assignPlayerToTeam(1, A.id, 9).ok, true);   // price edit on the same team
+  assert.deepEqual(roster(A), ['p1', 'p2']);                     // slot kept
+  assert.equal(admin.assignPlayerToTeam(1, B.id, 9).ok, true);   // moved to B: a draft
+  assert.deepEqual(roster(B), ['p3', 'p4', 'p1']);               // bottom of B, not by its old number
+  assert.deepEqual(roster(A), ['p2']);
 });

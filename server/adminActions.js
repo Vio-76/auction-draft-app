@@ -44,12 +44,27 @@ function normalizeSeats() {
 
 // ----- auction control -----
 
+/** Start auction = a new auction run. The teams are kept as they are (starting with pre-filled
+ *  teams is how tests are set up; Empty teams is the separate way to clear them). It clears what a
+ *  previous run remembered:
+ *  - auction run memory: join order (soldSeq: players already in teams count as pre-assigned,
+ *    listed first, and aren't a "last sale"), broke order (brokeSeq/brokeTie, re-stamped for teams
+ *    already broke), the fill-up round,
+ *  - current player bidding memory: the block, its bids, the opening / sold announcements,
+ *  - a pause or a manual finish,
+ *  then starts the turn at the first captain. */
 function startAuction() {
+  for (const p of state.players) p.soldSeq = 0;
+  for (const c of state.captains) { c.brokeSeq = 0; c.brokeTie = 0; }
   fillup.reset();
   team.clearAuctionBlock();
+  state.bidLog = { playerId: null, bids: [] };
   sell.clearLastBidTime();
   turn.clearOpeningDeadline();
   state.clocks.lastSold = null;
+  state.clocks.lastOpening = null;
+  state.settings.paused = null;
+  state.settings.finishedFrom = null;
   state.settings.marker = -1;
   state.settings.turnDirection = TURN_DIR.DOWN;
   turn.advanceTurn();            // -> first eligible captain, OPENING (or FINISHED if none)
@@ -204,8 +219,8 @@ function setStatus(status) {
 
 /**
  * Empty every team's roster: send all drafted (non-captain) players back to the open pool.
- * Roster-only on purpose — it does NOT touch the turn/marker/status, so it pairs with
- * startAuction(): use Start alone to (re)begin, or Empty teams + Start for a full reset.
+ * Roster-only on purpose — it does NOT touch the turn/marker/status. (Start auction empties the
+ * teams too, as part of starting a new run.)
  */
 function emptyTeams() {
   if (fillup.inRound()) return err(FILLUP_BLOCKED);
@@ -633,13 +648,14 @@ function assignPlayerToTeam(playerId, captainId, price, coCaptain = false) {
     return err(`${c.name}'s team already has a co-captain.`);
   }
   p.coCaptain = co;
-  const wasSold = p.status === PLAYER_STATUS.SOLD;
+  // Joining a team (from the pool, or moved from another team) is a draft: a new join number, so
+  // the player takes the next open slot at the bottom of the team. Editing a player on the same
+  // team (price, co-captain) keeps their slot.
+  const joins = p.status !== PLAYER_STATUS.SOLD || p.captainId !== c.id;
   p.status = PLAYER_STATUS.SOLD;
   p.captainId = c.id;
   p.price = Math.max(0, Math.floor(Number(price) || 0));
-  // Fresh assignment from the pool appends to the end; editing an existing pick's team/price
-  // keeps its current slot.
-  if (!wasSold) p.soldSeq = nextSoldSeq();
+  if (joins) p.soldSeq = nextSoldSeq();
   return ok();
 }
 

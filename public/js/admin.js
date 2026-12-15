@@ -129,8 +129,8 @@ function selectSettingsTab(i) {
 
 /** The Status card's Pause / Resume toggle. */
 let pausedNow = false;
-/** Start auction: confirm first, and say so when teams still hold drafted players (from an earlier
- *  run: Start keeps them; Empty teams is separate). Co-captains don't count, Empty teams keeps them too. */
+/** Start auction: a new auction run (it keeps the teams; Empty teams is separate). Confirm first, and
+ *  say so when teams already hold drafted players. Co-captains don't count, Empty teams keeps them too. */
 function startAuction() {
   const n = ((STATE && STATE.players) || []).filter((p) => p.status === 'sold' && !p.coCaptain).length;
   adminAction('start', {}, 'Start the auction? This clears in-flight bidding and starts from the first captain.' +
@@ -567,10 +567,10 @@ function renderFillAdmin(s) {
   let html = '<div class="fill-admin-head"><b>Fill-up order</b> <span class="hint">' +
     (fill.active ? 'top picks next · reorder with ↑/↓ · pick for a captain with Assign'
       : fill.paused ? 'paused · continue with Resume'
-        : 'projected — the order is fixed when the fill-up round starts') + '</span></div><ol class="fill-admin-list">';
+        : 'projected (went broke later picks first) · reorder with ↑/↓ · fixed when the fill-up round starts') + '</span></div><ol class="fill-admin-list">';
   order.forEach(function (c, i) {
     html += '<li><span class="fa-name">' + esc(c.name) + '</span><span class="tag">' + c.slots + ' slot' + (c.slots === 1 ? '' : 's') + '</span>' +
-      (live ? '<span class="ord-btns"><button class="btn btn-sm" onclick="moveFill(' + c.id + ',\'up\')"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+      (order.length > 1 ? '<span class="ord-btns"><button class="btn btn-sm" onclick="moveFill(' + c.id + ',\'up\')"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
         '<button class="btn btn-sm" onclick="moveFill(' + c.id + ',\'down\')"' + (i === order.length - 1 ? ' disabled' : '') + '>↓</button></span>' : '') + '</li>';
   });
   html += '</ol>';

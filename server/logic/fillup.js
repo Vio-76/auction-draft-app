@@ -163,13 +163,21 @@ function start() {
  */
 function settle() {
   if (state.settings.status !== STATUS.FILLUP) return;
+  // A done captain who isn't full any more (an admin unassigned a player) rejoins the stack at the
+  // bottom: they already had their turns.
+  const done = [], back = [];
+  for (const id of state.settings.fillDone || []) {
+    const c = captainById(id);
+    if (!c) continue;                                    // captain deleted
+    (team.isCaptainFull(c) ? done : back).push(id);
+  }
   const order = [];
-  const done = (state.settings.fillDone || []).slice();
   for (const id of state.settings.fillOrder || []) {
     const c = captainById(id);
     if (!c) continue;                                    // captain deleted
     if (team.isCaptainFull(c)) done.push(id); else order.push(id);
   }
+  order.push(...back);
   state.settings.fillOrder = order;
   state.settings.fillDone = done;
   const totalSlots = order.map(captainById).reduce((n, c) => n + openSlots(c), 0);
@@ -195,7 +203,7 @@ function pick(captain, playerName, { playerByName, setLastPick }) {
 
 /** Admin: move a captain one place up/down in the remaining fill-up stack (index 0 = picks next). */
 function move(captainId, dir) {
-  if (!inRound()) return { ok: false, error: 'The fill-up round isn\'t running.' };
+  if (!inRound()) return moveProjected(captainId, dir);
   const order = (state.settings.fillOrder || []).slice();
   const i = order.indexOf(Number(captainId));
   if (i < 0) return { ok: false, error: 'That captain isn\'t in the fill-up order.' };
@@ -203,6 +211,22 @@ function move(captainId, dir) {
   if (j < 0 || j >= order.length) return { ok: true };
   [order[i], order[j]] = [order[j], order[i]];
   state.settings.fillOrder = order;
+  return { ok: true };
+}
+
+/** Before the round: reorder the projected stack (the broke captains, sorted by when they went
+ *  broke). Swap the two, then make the whole order explicit through brokeSeq: top gets the highest
+ *  number (picks first), down to 1 at the bottom. Captains who go broke later still land on top
+ *  (updateBrokeState counts on from the highest number). Ties ("broke together") are gone after
+ *  a manual move: every captain now has its own place. */
+function moveProjected(captainId, dir) {
+  const order = currentOrder();
+  const i = order.findIndex((c) => c.id === Number(captainId));
+  if (i < 0) return { ok: false, error: 'That captain isn\'t in the fill-up order.' };
+  const j = dir === 'up' ? i - 1 : i + 1;
+  if (j < 0 || j >= order.length) return { ok: true };
+  [order[i], order[j]] = [order[j], order[i]];
+  order.forEach((c, k) => { c.brokeSeq = order.length - k; c.brokeTie = 0; });
   return { ok: true };
 }
 
