@@ -488,7 +488,6 @@
     .stage .slogo { flex:none; width:76px; height:76px; border-radius:50%; overflow:hidden; background:#dcebe4; box-shadow:0 0 0 4px rgba(255,255,255,.25); }
     .stage .slogo img, .stage .pthumb img { width:100%; height:100%; object-fit:cover; display:block; }
     .stage .d-side { justify-self:end; display:flex; flex-direction:column; gap:20px; align-items:flex-end; min-width:0; }
-    .stage.has-candle .d-side { margin-right:124px; }   /* room for the candle */
     .stage .upnext { display:flex; align-items:center; gap:10px; flex-wrap:wrap; justify-content:flex-end; }
     .stage .upnext .slogo { width:44px; height:44px; box-shadow:none; opacity:.9; }
     .stage .upnext .nm { font:600 14px var(--font-body); color:var(--stage-ink); }
@@ -541,7 +540,7 @@
     .stage-apron .flights span { position:absolute; width:8px; height:4px; margin-left:-4px; border-radius:4px 4px 1px 1px; background:#eafff2;
       box-shadow:0 -2px 8px 2px rgba(214,255,230,.45); }
     /* bid list: the last 3 bids beside the pedestal, newest on top; older ones slide down and fade */
-    .stage .ladder { justify-self:start; width:min(360px,100%); display:flex; flex-direction:column; justify-content:center; }
+    .stage .ladder { justify-self:start; width:min(360px,100%); margin-left:24px;   /* room for the candle beside the pedestal */ display:flex; flex-direction:column; justify-content:center; }
     .stage .ladder.empty { visibility:hidden; }
     .stage .ladder ol { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:5px; min-height:118px; }
     .stage .ladder li { --from:0; --o:1; display:flex; align-items:center; gap:10px; padding:6px 12px; border-radius:7px; background:rgba(255,255,255,.05);
@@ -612,8 +611,9 @@
     .pad.lead .rail, .pad.turn .rail { color:var(--stage-leader); font-weight:700; }
     .pad.out .rail, .pad.gone .rail { color:#7f9691; }
 
-    /* candle: the countdown (AUTO sell window, opening window); seconds ride beside the flame */
-    .stage-candle { position:absolute; right:calc(var(--stage-pad) + 14px); bottom:6px; width:44px; height:170px; z-index:4; pointer-events:none;
+    /* candle: the countdown (AUTO sell window, opening window), standing just right of the pedestal
+       (between the card and the bid list); seconds ride above the flame */
+    .stage-candle { position:absolute; left:calc(50% + 80px); bottom:-12px; width:44px; height:170px; z-index:5;   /* on the floor line, like the pedestal */ pointer-events:none;
       opacity:0; transition:opacity .3s; }
     .stage.has-candle .stage-candle { opacity:1; }
     .stage-candle .dish { position:absolute; left:-6px; right:-6px; bottom:0; height:12px; border-radius:50%; background:linear-gradient(#dfe8e4,#7d8f89); box-shadow:0 5px 8px rgba(0,0,0,.5); }
@@ -625,7 +625,7 @@
       background:radial-gradient(ellipse at 50% 72%, #fff 0 16%, #ffe68a 34%, #ffb648 62%, transparent 72%); transform-origin:50% 100%;
       filter:drop-shadow(0 0 12px rgba(255,205,100,.85)); animation:flame .16s ease-in-out infinite alternate; transition:opacity .3s; }
     @keyframes flame { from { transform:scale(1,1) skewX(2deg); } to { transform:scale(.92,1.08) skewX(-3deg); } }
-    .stage-candle .secs { position:absolute; right:calc(100% + 12px); top:-30px; font:700 22px/1 var(--font-mono); color:var(--stage-ink);
+    .stage-candle .secs { position:absolute; left:-40px; right:-40px; top:-62px; text-align:center; font:700 22px/1 var(--font-mono); color:var(--stage-ink);
       text-shadow:0 0 10px rgba(255,205,100,.45); white-space:nowrap; font-variant-numeric:tabular-nums; }
     .stage-candle .secs small { font-size:13px; color:var(--stage-muted); margin-left:1px; }
     .stage-candle.urgent .flame { animation-duration:.07s; }
@@ -657,7 +657,7 @@
       .stage .d-side { display:none; }
       .stage .st-big { font-size:30px; } .stage .st-amount { font-size:52px; } .stage .sold-stamp { font-size:40px; }
       .stage-plinth { order:2; position:relative; left:auto; bottom:auto; flex:none; margin:-46px 0 -14px; transform:scale(.8); transform-origin:50% 100%; }
-      .stage-candle { right:16px; }
+      .stage-candle { left:auto; right:16px; }
       .stage .ladder { display:none; }
       .paddles { height:30px; } .paddles > * { display:none; }   /* no room for 16 paddles: just the floor strip */
     }
