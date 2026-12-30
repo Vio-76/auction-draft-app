@@ -1086,3 +1086,195 @@ test('audit log: nothing before Start; a file per Start with a header; actions a
   asAdmin('pause', {}, () => admin.pause());                       // no open file: not logged anywhere
   assert.equal(log.listFiles().length, 0);
 });
+
+// ---------- full simulated auction ----------
+
+test('full simulated auction: Start → bidding wars, skips, a timeout, auto + admin sales, two broke teams → fill-up → Finished', () => {
+  const log = require('../server/auditLog');
+  const timers = require('../server/timers');
+  log.clearAll();
+  setup({
+    settings: { teamBudget: 30, teamSlots: 3, openingTimeout: 30, autoWindow: 20, sellMode: SELL_MODE.AUTO,
+      turnOrder: TURN_ORDER.WATERFALL, boardTitle: 'Sim Draft' },
+    captains: [{ name: 'A', price: 5 }, { name: 'B', price: 5 }, { name: 'C', price: 10 }, { name: 'D', price: 0 }],
+    players: ['Master1', 'Master2', 'Master3', 'Gold1', 'Gold2', 'Gold3', 'Gold4',
+      'Silver1', 'Silver2', 'Silver3', 'Silver4', 'Silver5'].map((name) => ({ name })),
+  });
+  admin.setTiers([{ name: 'Master', minBid: 10 }, { name: 'Gold', minBid: 5 }, { name: 'Silver', minBid: 1 }]);
+  for (const p of state.players) p.tierId = state.settings.tiers.find((t) => p.name.startsWith(t.name)).id;
+  const [A, B, C, D] = state.captains;
+
+  // the same hooks the routes use, so the audit log fills up like in a real run
+  const asAdmin = (path, fn) => { const b = log.snapshot(true); const r = fn(); if (r.ok) log.adminAction(path, {}, b); return r; };
+  const asCaptain = (kind, cap, body, fn) => { const b = log.snapshot(); const r = fn(); if (r.ok) log.captainAction(kind, cap, body, b); return r; };
+  const open = (cap, player, amount) => asCaptain('opening', cap, { player, amount }, () => bids.placeOpeningBid(cap, player, amount));
+  const bid = (cap, amount) => asCaptain('bid', cap, { amount }, () => bids.placeBid(cap, amount));
+  const clockRunsOut = () => { state.clocks.lastBidTime = 1; timers.tick(); };            // AUTO sell window over
+  const turnRunsOut = () => { state.clocks.openingDeadline = Date.now() - 1; timers.tick(); };
+  const turnIs = (cap) => { assert.equal(state.settings.status, STATUS.OPENING); assert.equal(turn.currentTurnCaptain().id, cap.id); };
+  const owner = (name) => state.players.find((p) => p.name === name);
+  const left = (cap) => team.captainMaxBid(cap);
+  const soldTo = (name, cap, price) => { const p = owner(name); assert.equal(p.status, PLAYER_STATUS.SOLD); assert.equal(p.captainId, cap.id); assert.equal(p.price, price); };
+
+  assert.equal(asAdmin('start', () => admin.startAuction()).ok, true);
+  turnIs(A);
+  assert.deepEqual([A, B, C, D].map(left), [25, 25, 20, 30]);          // budget − captain price
+
+  // 1. A bidding war on Master1; C can't keep up; the AUTO clock sells it
+  assert.match(open(A, 'Master1', 9).error, /at least \$10 \(Master\)/);
+  assert.equal(open(A, 'Master1', 10).ok, true);
+  assert.equal(bid(B, 15).ok, true);
+  assert.equal(bid(D, 20).ok, true);
+  assert.match(bid(C, 21).error, /Exceeds your budget of \$20/);
+  assert.match(bid(B, 20).error, /higher than \$20/);
+  assert.equal(bid(A, 22).ok, true);
+  assert.deepEqual(state.bidLog.bids.map((x) => x.bid), [10, 15, 20, 22]);
+  clockRunsOut();
+  soldTo('Master1', A, 22);
+  turnIs(B);
+
+  // 2. B skips, C lets the opening turn run out
+  assert.match(bids.skipTurn(A).error, /not your turn/);
+  assert.equal(asCaptain('skip', B, {}, () => bids.skipTurn(B)).ok, true);
+  turnIs(C);
+  turnRunsOut();
+  turnIs(D);
+
+  // 3. D's $25 can't be beaten by anyone (B has exactly $25) → sold on the spot, no clock
+  assert.equal(open(D, 'Master2', 10).ok, true);
+  assert.equal(bid(B, 12).ok, true);
+  assert.equal(bid(D, 25).ok, true);
+  soldTo('Master2', D, 25);
+  turnIs(A);
+
+  // 4. A goes all-in with the last $3 → A is broke (2 of 3 slots, $0 left)
+  assert.equal(open(A, 'Silver1', 3).ok, true);
+  clockRunsOut();
+  soldTo('Silver1', A, 3);
+  assert.equal(team.isCaptainBroke(A), true);
+  turnIs(B);
+
+  // 5. B outbids C on the last Master, uncontestable at $21
+  assert.equal(open(B, 'Master3', 10).ok, true);
+  assert.equal(bid(C, 20).ok, true);
+  assert.equal(bid(B, 21).ok, true);
+  soldTo('Master3', B, 21);
+  turnIs(C);                                                            // A is broke: skipped in the rotation
+
+  // 6. a small fight over Silver2, sold by the admin
+  assert.equal(open(C, 'Silver2', 1).ok, true);
+  assert.equal(bid(D, 2).ok, true);
+  assert.equal(bid(C, 3).ok, true);
+  assert.match(bid(A, 4).error, /broke/);
+  state.clocks.lastBidTime = 0;                                         // skip the post-bid cooldown
+  assert.equal(asAdmin('sold', () => admin.sold()).ok, true);
+  soldTo('Silver2', C, 3);
+  turnIs(D);
+
+  // 7. D spends the last $5 → D is broke too
+  assert.equal(open(D, 'Gold1', 5).ok, true);
+  clockRunsOut();
+  soldTo('Gold1', D, 5);
+  assert.equal(team.isCaptainBroke(D), true);
+  turnIs(B);                                                            // A broke → B
+
+  // 8. B is outbid by C
+  assert.equal(open(B, 'Silver3', 4).ok, true);
+  assert.equal(bid(C, 5).ok, true);                                     // B ($4) can't answer → sold now
+  soldTo('Silver3', C, 5);
+  turnIs(C);
+
+  // 9. C's Gold opening can't be beaten (B has $4) → sold on the spot; C is full
+  assert.equal(open(C, 'Gold2', 5).ok, true);
+  soldTo('Gold2', C, 5);
+  assert.equal(team.isCaptainFull(C), true);
+  turnIs(B);                                                            // D + A broke → B
+
+  // 10. nobody else can bid any more: B's openings sell straight away, B opens twice in a row
+  assert.equal(open(B, 'Silver4', 1).ok, true);
+  soldTo('Silver4', B, 1);
+  turnIs(B);
+  assert.equal(open(B, 'Silver5', 3).ok, true);
+  soldTo('Silver5', B, 3);
+  assert.equal(team.isCaptainFull(B), true);
+
+  // 11. only broke teams left → fill-up round; D went broke later, so D picks first, from Gold
+  assert.equal(state.settings.status, STATUS.FILLUP);
+  assert.deepEqual(state.settings.fillOrder, [D.id, A.id]);
+  const gold = state.settings.tiers.find((t) => t.name === 'Gold').id;
+  assert.equal(state.settings.fillQuota[gold], 2);                      // 2 open slots, no base-tier players left
+  assert.equal(bids.fillPick(A, 'Gold3').ok, false);                    // not A's pick yet
+  assert.equal(asCaptain('fill-pick', D, { player: 'Gold3' }, () => bids.fillPick(D, 'Gold3')).ok, true);
+  assert.equal(asCaptain('fill-pick', A, { player: 'Gold4' }, () => bids.fillPick(A, 'Gold4')).ok, true);
+  soldTo('Gold3', D, 0);
+  soldTo('Gold4', A, 0);
+
+  // Finished: every team full, budgets add up, the pool is empty
+  assert.equal(state.settings.status, STATUS.FINISHED);
+  for (const cap of [A, B, C, D]) assert.equal(team.isCaptainFull(cap), true);
+  assert.deepEqual([A, B, C, D].map(team.remainingBudget), [0, 0, 7, 0]);    // C kept $7
+  assert.deepEqual([A, B, C, D].map(left), [0, 0, 0, 0]);                 // full teams can't bid
+  assert.equal(state.players.filter((p) => p.status === PLAYER_STATUS.OPEN).length, 0);
+
+  // the audit log tells the whole story, in order
+  const text = log.fileText(log.listFiles()[0].id).text;
+  const body = text.split('\n').filter((l) => /^\d\d:\d\d:\d\d  /.test(l)).map((l) => l.slice(10));
+  assert.deepEqual(body, [
+    'TURN       A to open (30s)',
+    'OPENING    A opens Master1 (Master) at $10',
+    'BID        B $15 on Master1',
+    'BID        D $20 on Master1',
+    'BID        A $22 on Master1',
+    'SOLD       Master1 → A for $22 (auto-sell, no new bid for 20s)',
+    'TURN       B to open (30s)',
+    'SKIP       B skipped their turn',
+    'TURN       C to open (30s)',
+    'TIMEOUT    C let the opening turn run out → skipped',
+    'TURN       D to open (30s)',
+    'OPENING    D opens Master2 (Master) at $10',
+    'BID        B $12 on Master2',
+    'BID        D $25 on Master2',
+    'SOLD       Master2 → D for $25 (nobody can outbid)',
+    'TURN       A to open (30s)',
+    'OPENING    A opens Silver1 (Silver) at $3',
+    'SOLD       Silver1 → A for $3 (auto-sell, no new bid for 20s)',
+    'BROKE      A is broke ($0 left, cheapest player $1)',
+    'TURN       B to open (30s)',
+    'OPENING    B opens Master3 (Master) at $10',
+    'BID        C $20 on Master3',
+    'BID        B $21 on Master3',
+    'SOLD       Master3 → B for $21 (nobody can outbid)',
+    'TURN       C to open (30s)',
+    'OPENING    C opens Silver2 (Silver) at $1',
+    'BID        D $2 on Silver2',
+    'BID        C $3 on Silver2',
+    'SOLD       Silver2 → C for $3 (sold by admin)',
+    'TURN       D to open (30s)',
+    'OPENING    D opens Gold1 (Gold) at $5',
+    'SOLD       Gold1 → D for $5 (auto-sell, no new bid for 20s)',
+    'BROKE      D is broke ($0 left, cheapest player $1)',
+    'TURN       B to open (30s)',
+    'OPENING    B opens Silver3 (Silver) at $4',
+    'BID        C $5 on Silver3',
+    'SOLD       Silver3 → C for $5 (nobody can outbid)',
+    'TURN       C to open (30s)',
+    'OPENING    C opens Gold2 (Gold) at $5',
+    'SOLD       Gold2 → C for $5 (nobody can outbid)',
+    "FULL       C's team is full",
+    'TURN       B to open (30s)',
+    'OPENING    B opens Silver4 (Silver) at $1',
+    'SOLD       Silver4 → B for $1 (nobody can outbid)',
+    'OPENING    B opens Silver5 (Silver) at $3',
+    'SOLD       Silver5 → B for $3 (nobody can outbid)',
+    "FULL       B's team is full",
+    'FILL-UP    round started · order: D, A',
+    'FILL-UP    D picks next (1 open slot)',
+    'PICK       D picks Gold3 (fill-up, $0)',
+    "FULL       D's team is full",
+    'FILL-UP    A picks next (1 open slot)',
+    'PICK       A picks Gold4 (fill-up, $0)',
+    "FULL       A's team is full",
+    'FINISHED   all teams are full',
+  ]);
+  log.clearAll();
+});

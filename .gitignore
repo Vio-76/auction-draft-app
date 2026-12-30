@@ -31,3 +31,6 @@ Thumbs.db
 
 # local test data (e.g. bulk-import player lists)
 testdata/
+
+# Floorplan codebase map (local only; describes the architecture and security findings)
+floorplan/
