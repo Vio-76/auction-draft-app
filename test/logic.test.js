@@ -1512,3 +1512,23 @@ test('trading payloads: captains see the pending trades, the board gets the reve
   state.clocks.lastTrades.at -= 6000;                                  // 5s per trade: over
   assert.equal(payload.buildBoardState().tradeReveal, null);
 });
+
+test('board: "trading window in N sales" counts down to the middle window, only while it is still to come', () => {
+  const { caps: [A] } = tradeSetup({ tradeThreshold: 1 });               // 4 empty slots
+  assert.equal(payload.buildBoardState().stage.tradeIn, null);           // not started yet
+  admin.startAuction();
+  assert.equal(payload.buildBoardState().stage.tradeIn, 3);
+  bids.placeOpeningBid(A, 'P1', 1);
+  assert.equal(payload.buildBoardState().stage.tradeIn, 3);              // bidding: same lot
+  sell.finalizeSaleAndAdvance();
+  assert.equal(payload.buildBoardState().stage.tradeIn, 2);
+  admin.pause();
+  assert.equal(payload.buildBoardState().stage.tradeIn, 2);              // paused in the auction phase: still shown
+  admin.resume();
+  admin.updateSettings({ tradeThreshold: 5 });                           // already below: the next sale opens it
+  assert.equal(payload.buildBoardState().stage.tradeIn, 1);
+  admin.updateSettings({ middleTradeDone: true });                       // the flag: it happened this run
+  assert.equal(payload.buildBoardState().stage.tradeIn, null);
+  admin.updateSettings({ middleTradeDone: false, tradeThreshold: '' });  // no threshold: no middle window
+  assert.equal(payload.buildBoardState().stage.tradeIn, null);
+});

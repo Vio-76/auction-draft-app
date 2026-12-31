@@ -731,3 +731,7 @@
     .stage .tr-gives .g2, .stage .scene.trade.swapped .tr-gives .g1 { display:none; }
     .stage .scene.trade.swapped .tr-gives .g2 { display:inline; }
     .stage .tr-left.neg b { color:var(--stage-over); }
+    /* "Trading window in N sales" under Up next (opening scene) while the middle window is still to come. */
+    .stage .trade-soon { margin-top:10px; text-align:right; font:600 13px var(--font-mono); color:var(--stage-ink); }
+    .stage .trade-soon:empty { display:none; }
+    .stage .trade-soon .ic { color:var(--stage-accent); font:700 16px var(--font-body); margin-right:4px; }

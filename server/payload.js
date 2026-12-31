@@ -312,6 +312,7 @@ function buildStageInfo() {
     bids: stageBids(),
     // Board setting: a pause closes the curtain (else the paused scene stays up, tagged Paused).
     closeCurtainOnPause: !!s.closeCurtainOnPause,
+    tradeIn: trade.salesUntilMiddle(),
   };
 }
 

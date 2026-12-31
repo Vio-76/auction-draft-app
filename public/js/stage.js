@@ -170,7 +170,10 @@ function renderStage(state) {
     setHtml(document.getElementById('op-name'), esc(current) + (t && t.teamName ? '<small class="tm">' + esc(t.teamName) + '</small>' : ''));
     setText(document.getElementById('op-tag'), turn.phase === 'CLOSED' ? 'Paused' : 'Opening bid');
     const next = (st.upNext || []).slice(0, 3);
-    document.getElementById('op-next-wrap').style.display = next.length ? '' : 'none';
+    // Middle trading window coming up (#2 / #12): counts the sales down; none once it happened.
+    const tradeIn = st.tradeIn;
+    setHtml(document.getElementById('op-trade'), tradeIn ? '<span class="ic">⇄</span> Trading window ' + (tradeIn === 1 ? 'after this sale' : 'in ' + tradeIn + ' sales') : '');
+    document.getElementById('op-next-wrap').style.display = next.length || tradeIn ? '' : 'none';
     setHtml(document.getElementById('op-next'), next.map((n) => {
       const nt = teamOf(n);
       return nt && nt.teamLogo ? '<div class="slogo" title="' + esc(n) + '"><img src="' + esc(nt.teamLogo) + '" alt="' + esc(n) + '"></div>' : '<span class="nm">' + esc(n) + '</span>';

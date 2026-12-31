@@ -168,6 +168,18 @@ function openWindow(window) {
   state.clocks.openingDeadline = 0;
 }
 
+/** The board's "Trading window in N sales" (opening scene, under Up next): how many sales until the
+ *  middle window opens, or null when none is coming (no threshold, already done this run, or not in
+ *  the auction phase). Every sale fills one slot; already at or below the threshold means the next sale
+ *  opens it (1). */
+function salesUntilMiddle() {
+  const s = state.settings;
+  if (s.tradeThreshold == null || s.middleTradeDone) return null;
+  const phase = s.status === STATUS.CLOSED && s.paused ? s.paused.from : s.status;
+  if (phase !== STATUS.OPENING && phase !== STATUS.BIDDING) return null;
+  return Math.max(1, emptySlots() - s.tradeThreshold);
+}
+
 /** After a sale (sell.finalizeSaleAndAdvance): opens the middle window once the empty slots are down
  *  to the threshold, if it hasn't happened this run and the auction goes on to a new opening turn. */
 function maybeOpenMiddle() {
@@ -334,7 +346,7 @@ module.exports = {
   WINDOW, WINDOW_LABEL,
   emptySlots, inWindow, currentWindow, allTrades, pendingTrades, appliedTrades,
   check, checkAll, projectedTeams, normalize, describe, money,
-  openWindow, maybeOpenMiddle, openEnd, openByAdmin,
+  openWindow, maybeOpenMiddle, openEnd, openByAdmin, salesUntilMiddle,
   addTrade, updateTrade, deleteTrade, closeWindow,
   revealSeconds, currentReveal, reset, tradedMarks,
 };
