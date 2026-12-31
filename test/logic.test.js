@@ -1532,3 +1532,15 @@ test('board: "trading window in N sales" counts down to the middle window, only 
   admin.updateSettings({ middleTradeDone: false, tradeThreshold: '' });  // no threshold: no middle window
   assert.equal(payload.buildBoardState().stage.tradeIn, null);
 });
+
+test('team export string: "Team <team name>:" when the team has a name, else its number; discord names only', () => {
+  setup({
+    settings: { teamSlots: 2 },
+    captains: [{ name: 'A' }, { name: 'B' }],
+    players: [{ name: 'Faker', status: PLAYER_STATUS.SOLD, captainId: 1, price: 5 }, { name: 'Zeus', status: PLAYER_STATUS.SOLD, captainId: 2, price: 5 }],
+  });
+  state.captains[0].discord = 'cap_a'; state.captains[0].teamName = 'Heimer Spy';
+  state.captains[1].discord = 'cap_b';
+  state.players[0].discord = 'faker_dc';                                  // Zeus has no discord name: skipped
+  assert.equal(payload.buildAdminState().teamString, 'Team Heimer Spy: cap_a, faker_dc | Team 2: cap_b');
+});
