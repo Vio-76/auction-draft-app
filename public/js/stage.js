@@ -10,7 +10,7 @@
    Below the stage a row of paddles, one per team (renderPaddles), and in the bidding scene the
    last 3 bids (renderBidList); both read stage.bids, which the server only sends with bids public.
    The art (curtain, pedestal, marble block, stage front) is painted once. Loaded before board.js;
-   uses its globals (cardEls, openCard, roleOf, esc) at render time. */
+   uses its globals (cardEls, openCard, roleOf, esc, setLink, linkHtml) at render time. */
 
 const STAGE = { scene: '', soldSig: '', cardSig: '', card: null, first: true, padSig: '', pads: {} };
 
@@ -178,6 +178,7 @@ function renderStage(state) {
     if (lb) {
       setText(document.getElementById('bid-tag'), paused ? 'Paused' : state.openingMessage ? 'Opening bid' : 'On the block');
       setText(document.getElementById('bid-player'), lb.player);
+      setLink(document.getElementById('bid-player'), lb.player);   // the stats-site link (board.js)
       const tier = (state.tiers || []).find((x) => x.id === lb.tierId);
       const role = roleOf(lb);
       const bits = [tier ? esc(tier.name) : '', role ? esc(role.label) : ''].filter(Boolean);
@@ -197,6 +198,7 @@ function renderStage(state) {
     } else {                                                   // bids are private: no player, price or clock
       setText(document.getElementById('bid-tag'), paused ? 'Paused' : 'Bidding');
       setText(document.getElementById('bid-player'), 'Bidding in progress');
+      setLink(document.getElementById('bid-player'), null);
       setHtml(document.getElementById('bid-sub'), current ? 'opened by <b>' + esc(current) + '</b>' : '');
       resetCount(document.getElementById('bid-amount'));
       setText(document.getElementById('bid-amount'), '');
@@ -205,7 +207,7 @@ function renderStage(state) {
     }
   } else if (scene === 'sold') {
     const m = state.soldMessage;
-    setHtml(document.getElementById('sold-line'), esc(m.player) + ' → ' + esc(m.winner) + (m.teamName ? ' <small>(' + esc(m.teamName) + ')</small>' : ''));
+    setHtml(document.getElementById('sold-line'), linkHtml(m.player) + ' → ' + esc(m.winner) + (m.teamName ? ' <small>(' + esc(m.teamName) + ')</small>' : ''));
     setText(document.getElementById('sold-amount'), '$' + m.bid);
     over = !!m.over;
     setPedestal({ image: m.image, player: m.player }, false);

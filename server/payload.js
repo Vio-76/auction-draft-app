@@ -9,7 +9,6 @@ const { state, captainById, captainByName, playerById, captainsBySeat, draftedPl
 const {
   STATUS, SELL_MODE, TURN_ORDER, TURN_DIR, ROLE_LABELS,
   AUCTION_INFO_SECTIONS, AUCTION_INFO_VARIANTS,
-  OPGG_REGION, OPGG_MULTISEARCH_BASE,
 } = require('./config');
 const team = require('./logic/team');
 const turn = require('./logic/turn');
@@ -127,16 +126,6 @@ function buildCaptainState(captain) {
 
 // ----- spectator board state -----
 
-/** op.gg multi-search URL for a list of summoner names (captain + drafted players).
- *  Each name is URL-encoded (so '#' in a Riot ID becomes %23) and joined with %2C.
- *  Returns null if there are no usable names. */
-function multiSearchUrl(names) {
-  const valid = names.filter((n) => n && n.trim());
-  if (!valid.length) return null;
-  const q = valid.map((n) => encodeURIComponent(n.trim())).join('%2C');
-  return `${OPGG_MULTISEARCH_BASE}/${OPGG_REGION}?summoners=${q}`;
-}
-
 function buildBoardState() {
   const s = state.settings;
   const caps = captainsBySeat();
@@ -186,11 +175,6 @@ function buildBoardState() {
       teamGroup:    finished ? (c.teamGroup || '') : '',
       teamName:     (identity && s.showTeamNameOnBoard) ? (c.teamName || '') : '',
       teamLogo:     (identity && c.logo) ? '/uploads/' + c.logo : '',
-      // Once the auction is over, expose a multi-op.gg link for the whole roster
-      // (captain first, then drafted players). Works for partial teams too.
-      oppgUrl:      s.status === STATUS.FINISHED
-        ? multiSearchUrl([c.name, ...drafted.map((p) => p.name)])
-        : null,
     };
   });
 

@@ -60,7 +60,7 @@
           <div class="lotbox">
             <div class="st-main">
               <span><span class="st-tag" id="bid-tag">On the block</span></span>
-              <div class="st-big" id="bid-player"></div>
+              <div class="st-big"><a class="name-link" id="bid-player" target="_blank" rel="noopener"></a></div>
               <div class="st-sub" id="bid-sub"></div>
             </div>
             <div class="st-bid"><div class="st-amount" id="bid-amount"></div><div class="st-leader" id="bid-leader"></div></div>
@@ -93,7 +93,16 @@
     </section>
 
     <section class="board-sec">
-      <div class="sec-head"><h2 class="sec-title">Teams</h2><span class="sec-sub" id="team-count"></span><span class="sec-rule"></span></div>
+      <div class="sec-head">
+        <h2 class="sec-title">Teams</h2><span class="sec-sub" id="team-count"></span><span class="sec-rule"></span>
+        <!-- Which stats site every name on the board links to (per viewer, board.js). -->
+        <div class="pool-switch link-switch" id="link-switch" role="group" aria-label="Player links open">
+          <button type="button" data-site="opgg" aria-pressed="true">OP.GG</button>
+          <button type="button" data-site="log" aria-pressed="false">LeagueofGraphs</button>
+          <button type="button" data-site="ugg" aria-pressed="false">U.GG</button>
+          <button type="button" data-site="deeplol" aria-pressed="false">deeplol</button>
+        </div>
+      </div>
       <div class="team-grid" id="board"></div>
     </section>
 
@@ -124,7 +133,7 @@
       </div>
     </div>
 
-    <!-- Player card (#8): opened from the on-the-block thumbnail or a pool name. -->
+    <!-- Player card (#8): opened from the on-the-block card on the stage (pool / team names show it on hover). -->
     <dialog class="card-dlg" id="card-dlg" aria-label="Player card">
       <button type="button" class="card-dlg-x" id="card-dlg-x" aria-label="Close">×</button>
       <img id="card-dlg-img" alt="" decoding="async">

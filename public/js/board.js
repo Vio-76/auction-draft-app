@@ -195,6 +195,113 @@ function el(tag, cls, text) {
 }
 function setText(node, v) { if (node.textContent !== v) node.textContent = v; }
 
+// ----- player links (op.gg & co.) -----
+// Every name on the board (pool, team cards incl. captains / co-captains, the player on the stage
+// pedestal) links to that account on a stats site; the viewer picks the site with the switch in the
+// Teams header (remembered in localStorage, default op.gg). Names are Riot IDs ("Name#TAG"); the
+// region is fixed to EUW. The FINISHED "Team ↗" link is a multi-search; sites without one fall back
+// to op.gg's. A name that isn't a real account still gets its link (the site then says not found).
+function splitRiotId(id) {
+  const s = String(id).trim();
+  const i = s.lastIndexOf('#');
+  return i < 0 ? [s, ''] : [s.slice(0, i).trim(), s.slice(i + 1).trim()];
+}
+function riotSlug(id) {   // "Name#TAG" -> "Name-TAG" (each part URL-encoded)
+  const [game, tag] = splitRiotId(id);
+  return encodeURIComponent(game) + (tag ? '-' + encodeURIComponent(tag) : '');
+}
+const opggMulti = (ids) => 'https://op.gg/lol/multisearch/euw?summoners=' + ids.map((id) => encodeURIComponent(String(id).trim())).join('%2C');
+const LINK_SITES = {
+  opgg:    { label: 'OP.GG',   profile: (id) => 'https://op.gg/lol/summoners/euw/' + riotSlug(id), multi: opggMulti },
+  ugg:     { label: 'U.GG',    profile: (id) => 'https://u.gg/lol/profile/euw1/' + riotSlug(id).toLowerCase() + '/overview',
+             multi: (ids) => 'https://u.gg/lol/multisearch?summoners=' + ids.map(riotSlug).join(',') + '&region=euw1' },
+  log:     { label: 'LeagueofGraphs', profile: (id) => 'https://www.leagueofgraphs.com/summoner/euw/' + riotSlug(id) },
+  deeplol: { label: 'deeplol', profile: (id) => 'https://www.deeplol.gg/summoner/euw/' + riotSlug(id) },
+};
+let linkSite = 'opgg';
+try { const v = localStorage.getItem('boardLinkSite'); if (LINK_SITES[v]) linkSite = v; } catch (e) { /* storage blocked */ }
+
+function profileUrl(id) { return LINK_SITES[linkSite].profile(id); }
+/** The Team link for a roster: { url, label } of the multi-search actually opened (op.gg fallback). */
+function teamLink(ids) {
+  const site = LINK_SITES[linkSite].multi ? LINK_SITES[linkSite] : LINK_SITES.opgg;
+  return { url: site.multi(ids), label: site.label };
+}
+function makeLink(cls, text) {
+  const a = el('a', 'name-link' + (cls ? ' ' + cls : ''), text);
+  a.target = '_blank';
+  a.rel = 'noopener';
+  return a;
+}
+/** Points a name link at `id`'s profile; no id = not a link (no href). */
+function setLink(a, id) {
+  if (!id) { a.removeAttribute('href'); delete a.dataset.rid; return; }
+  a.dataset.rid = id;
+  const href = profileUrl(id);
+  if (a.getAttribute('href') !== href) a.href = href;
+}
+/** The same as an HTML string, for markup built with innerHTML (stage.js). */
+function linkHtml(id) {
+  return '<a class="name-link" target="_blank" rel="noopener" data-rid="' + esc(id) + '" href="' + esc(profileUrl(id)) + '">' + esc(id) + '</a>';
+}
+
+(function wireLinkSwitch() {
+  const sw = document.getElementById('link-switch');
+  if (!sw) return;
+  const paint = () => { for (const b of sw.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.site === linkSite)); };
+  paint();
+  sw.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-site]');
+    if (!b || !LINK_SITES[b.dataset.site] || b.dataset.site === linkSite) return;
+    linkSite = b.dataset.site;
+    try { localStorage.setItem('boardLinkSite', linkSite); } catch (err) { /* storage blocked */ }
+    paint();
+    for (const a of document.querySelectorAll('a[data-rid]')) setLink(a, a.dataset.rid);
+    for (const k in cardEls) paintTeamLink(cardEls[k]);
+  });
+})();
+
+// Player card on hover (#8): names with a card (the accent dot) show it next to the name while the
+// mouse is on them; the click goes to the stats site. One floating element on <body> (position:
+// fixed, so the cards' overflow:hidden can't clip it), placed right of the name, else left of it.
+const cardHover = el('div', 'card-hover');
+const cardHoverImg = el('img');
+cardHoverImg.alt = '';
+cardHoverImg.decoding = 'async';
+const cardHoverName = el('div', 'card-hover-name');
+const cardHoverMeta = el('div', 'card-hover-meta');
+cardHover.append(cardHoverImg, cardHoverName, cardHoverMeta);
+document.body.appendChild(cardHover);
+let cardHoverFor = null;
+function placeCardHover() {
+  if (!cardHoverFor || !cardHoverFor.isConnected) return;   // pool chips are rebuilt per push
+  const r = cardHoverFor.getBoundingClientRect();
+  const w = cardHover.offsetWidth, h = cardHover.offsetHeight, gap = 12;
+  let x = r.right + gap;
+  if (x + w > innerWidth - 8) x = Math.max(8, r.left - gap - w);
+  const y = Math.max(8, Math.min(innerHeight - h - 8, r.top + r.height / 2 - h / 2));
+  cardHover.style.left = x + 'px';
+  cardHover.style.top = y + 'px';
+}
+function hideCardHover() { cardHoverFor = null; cardHover.classList.remove('show'); }
+document.addEventListener('mouseover', (e) => {
+  const a = e.target.closest && e.target.closest('a.name-link');
+  const p = a && a._card;
+  if (!p) { if (cardHoverFor) hideCardHover(); return; }
+  if (a === cardHoverFor) return;
+  cardHoverFor = a;
+  if (cardHoverImg.getAttribute('src') !== p.image) {
+    cardHoverImg.onload = placeCardHover;   // the box follows the image: re-place once its size is known
+    cardHoverImg.src = p.image;
+  }
+  setText(cardHoverName, p.name || '');
+  renderCardMeta(cardHoverMeta, p);
+  cardHover.classList.add('show');
+  placeCardHover();
+});
+document.documentElement.addEventListener('mouseleave', hideCardHover);
+window.addEventListener('scroll', hideCardHover, { passive: true });
+
 // Counts the number shown in `node` up or down to `to` over `ms` (ease-out); `fmt` turns a number
 // into the node's HTML. `base` names what is being counted (a player, a team's budget format): a
 // new base or ms 0 jumps straight to `to`. Repeating the same target is a no-op, and a newer call
@@ -274,7 +381,7 @@ function buildCard(t) {
   const capRow = card.capRow = el('div', 'roster-row captain');
   const capName = el('span', 'slot-name');
   capName.appendChild(crownIcon(CROWN_FILLED, 'Captain'));
-  card.captainName = el('span', 'cap-name');
+  card.captainName = makeLink('cap-name');
   capName.appendChild(card.captainName);
   capRow.appendChild(capName);
   card.captainPrice = el('span', 'slot-price');
@@ -290,7 +397,7 @@ function buildCard(t) {
     const slotName = el('span', 'slot-name');
     const coIcon = crownIcon(CROWN_OUTLINE, 'Co-captain');
     coIcon.style.display = 'none';
-    const name = el('span', 'slot-text');
+    const name = makeLink('slot-text');
     slotName.appendChild(coIcon);
     slotName.appendChild(name);
     const dot = el('span', 'card-dot');     // player card (#8)
@@ -330,8 +437,8 @@ function buildCard(t) {
   card.budget.appendChild(budgetTrack);
   card.el.appendChild(card.budget);
 
-  // Multi-op.gg link for the finished roster — hidden until the auction is FINISHED.
-  card.oppg = el('a', 'team-oppg', 'Team op.gg ↗');
+  // Multi-search link for the finished roster (site from the link switch) — hidden until FINISHED.
+  card.oppg = el('a', 'team-oppg');
   card.oppg.target = '_blank';
   card.oppg.rel = 'noopener';
   card.oppg.style.display = 'none';
@@ -389,6 +496,7 @@ function updateCard(card, t, faded, finished, showBudget) {
   card.teamGroup.style.display = group ? '' : 'none';
 
   setText(card.captainName, t.captain);
+  setLink(card.captainName, t.captain);
   setText(card.captainPrice, '$' + t.captainPrice);
   // Budget block. While the stage flies a sold card into this team, the block keeps its old look
   // (budgetHold) and counts down once the card lands (see flySold -> releaseBudget).
@@ -407,20 +515,20 @@ function updateCard(card, t, faded, finished, showBudget) {
     s.row.classList.toggle('co-captain', co);
     s.row.classList.toggle('leading', co && !!t.leading);       // co-captain shares the team's green
     s.coIcon.style.display = co ? '' : 'none';
-    const hasCard = !!(p && p.name && p.image);   // player card (#8): dot + click opens it
+    const hasCard = !!(p && p.name && p.image);   // player card (#8): dot + shown on hover over the name
     s.row.classList.toggle('has-card', hasCard);
     s.slotName.classList.toggle('with-dot', hasCard);
     s.dot.style.display = hasCard ? '' : 'none';
-    s.row._card = hasCard ? p : null;
-    if (hasCard) { s.row.tabIndex = 0; s.row.setAttribute('role', 'button'); s.row.title = 'Show player card'; }
-    else { s.row.removeAttribute('tabindex'); s.row.removeAttribute('role'); s.row.removeAttribute('title'); }
+    s.name._card = hasCard ? p : null;
     if (p && p.name) {
       s.row.classList.remove('empty');
       setText(s.name, p.name);
+      setLink(s.name, p.name);
       setText(s.price, '$' + p.price);
     } else {
       s.row.classList.add('empty');
       setText(s.name, '—');
+      setLink(s.name, null);
       setText(s.price, '');
     }
   }
@@ -431,13 +539,22 @@ function updateCard(card, t, faded, finished, showBudget) {
     card.roles[i].classList.toggle('on', !!flags[i]);
   }
 
-  if (t.oppgUrl) {
-    card.oppg.href = t.oppgUrl;
-    card.oppg.style.display = '';
-  } else {
+  // Team link: once FINISHED, a multi-search of the whole roster (captain first, then the drafted
+  // players; partial teams too).
+  card.teamIds = finished ? [t.captain, ...players.filter((p) => p && p.name).map((p) => p.name)] : null;
+  paintTeamLink(card);
+}
+
+function paintTeamLink(card) {
+  if (!card.teamIds) {
     card.oppg.removeAttribute('href');
     card.oppg.style.display = 'none';
+    return;
   }
+  const link = teamLink(card.teamIds);
+  if (card.oppg.getAttribute('href') !== link.url) card.oppg.href = link.url;
+  setText(card.oppg, 'Team ' + link.label + ' ↗');
+  card.oppg.style.display = '';
 }
 
 // ----- available-players pool -----
@@ -586,15 +703,13 @@ function renderPool(players, tiers, defaultMinBid, fill) {
     c.list.textContent = '';
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
-      const row = el('div', 'pool-player');
+      const row = makeLink('pool-player');   // the whole chip links to the stats site
+      setLink(row, p.name);
       if (fu && !fillEligible(fu, p)) row.classList.add('locked');
       row.appendChild(miniRoleIcon(roleOf(p)));
       row.appendChild(el('span', 'pool-player-name', p.name));
-      if (p.image) {                       // has a player card (#8): dot + click to open it
+      if (p.image) {                       // has a player card (#8): dot + shown on hover
         row.classList.add('has-card');
-        row.tabIndex = 0;
-        row.setAttribute('role', 'button');
-        row.title = 'Show player card';
         row.appendChild(el('span', 'card-dot'));
         row._card = p;
       }
@@ -667,14 +782,8 @@ function openCard(p) {
     const r = dlg.getBoundingClientRect();
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dlg.close();
   });
-  // Pool names and drafted players on the team cards.
-  const pick = (e) => { const row = e.target.closest('.pool-player.has-card, .roster-row.has-card'); if (row && row._card) openCard(row._card); return !!row; };
-  for (const id of ['pool', 'board']) {
-    const host = document.getElementById(id);
-    if (!host) continue;
-    host.addEventListener('click', pick);
-    host.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('.has-card')) { e.preventDefault(); pick(e); } });
-  }
+  // Pool names and team-card names show their card on hover instead (see cardHover); the popup
+  // is opened from the stage pedestal card (stage.js).
 })();
 
 // ----- fill-up round (#7): pool eligibility -----
