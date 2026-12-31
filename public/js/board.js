@@ -73,6 +73,9 @@ function render(state) {
   // A sale arriving now: the winner's budget waits for the stage's card flight (stage.js).
   const saleWinner = stageSaleWinner(state);
   if (saleWinner && cardEls[saleWinner]) cardEls[saleWinner].budgetHold = true;
+  // A trade reveal arriving now: its teams' budgets wait for their trade's cards to land (stage.js).
+  const tradeHold = stageTradeHold(state);
+  if (tradeHold) for (const team in tradeHold.teams) if (cardEls[team]) cardEls[team].budgetHold = true;
 
   const seen = {};
   for (let i = 0; i < teams.length; i++) {
@@ -90,6 +93,7 @@ function render(state) {
     if (!seen[cap]) { root.removeChild(cardEls[cap].el); delete cardEls[cap]; }
   }
   layoutTeams();
+  stageTradeSlots();   // trade reveal: moved players' slots stay empty until their card lands
 
   updateSub(teams.length, state.turn && state.turn.phase);
   renderStage(state);   // stage.js: the live scene above the team grid
@@ -100,7 +104,7 @@ function render(state) {
   // Both order sections hidden (no broke captains, turn order off): drop the row and its top margin.
   const orderRow = document.querySelector('.order-row');
   if (orderRow) orderRow.style.display = [...orderRow.children].some((c) => c.style.display !== 'none') ? '' : 'none';
-  renderTurnFlag(state.turn, !!state.openingMessage || (!!state.soldMessage && !pickBanner) || !!(state.fill && state.fill.paused));
+  renderTurnFlag(state.turn, !!state.openingMessage || (!!state.soldMessage && !pickBanner) || !!(state.fill && state.fill.paused) || !!state.tradeReveal);
 }
 
 // Turn flag: one arrow chip (pointing the way the turn moves next: → waterfall / snake going
@@ -400,6 +404,9 @@ function buildCard(t) {
     const name = makeLink('slot-text');
     slotName.appendChild(coIcon);
     slotName.appendChild(name);
+    const tradedMark = el('span', 'traded-mark', '⇄');   // traded (#2 / #12): hover tip says from whom
+    tradedMark.style.display = 'none';
+    slotName.appendChild(tradedMark);
     const dot = el('span', 'card-dot');     // player card (#8)
     dot.style.display = 'none';
     slotName.appendChild(dot);
@@ -407,7 +414,7 @@ function buildCard(t) {
     row.appendChild(slotName);
     row.appendChild(price);
     roster.appendChild(row);
-    card.slots.push({ row: row, slotName: slotName, name: name, price: price, coIcon: coIcon, dot: dot });
+    card.slots.push({ row: row, slotName: slotName, name: name, price: price, coIcon: coIcon, dot: dot, tradedMark: tradedMark });
   }
   card.el.appendChild(roster);
 
@@ -517,8 +524,12 @@ function updateCard(card, t, faded, finished, showBudget) {
     s.coIcon.style.display = co ? '' : 'none';
     const hasCard = !!(p && p.name && p.image);   // player card (#8): dot + shown on hover over the name
     s.row.classList.toggle('has-card', hasCard);
-    s.slotName.classList.toggle('with-dot', hasCard);
+    const traded = !!(p && p.name && p.traded && p.traded.length);
+    s.slotName.classList.toggle('with-dot', hasCard || traded);
     s.dot.style.display = hasCard ? '' : 'none';
+    s.tradedMark.style.display = traded ? '' : 'none';
+    if (traded) s.tradedMark.dataset.tip = 'Traded ' + p.traded.map((x) => 'from ' + x.from + ' (' + (x.window === 'END' ? 'end' : 'middle') + ' window)').join(', then ');
+    else delete s.tradedMark.dataset.tip;
     s.name._card = hasCard ? p : null;
     if (p && p.name) {
       s.row.classList.remove('empty');

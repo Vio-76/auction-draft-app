@@ -274,3 +274,19 @@
     @keyframes fadeUp { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
     @keyframes ping { 0% { transform:scale(1.08); } 60% { transform:scale(1); } 100% { transform:scale(1); } }
     @keyframes blink { 50% { opacity:0; } }
+
+    /* Trading window (#2 / #12): the pending trades, the captain's own highlighted. */
+    .trades-panel { display:flex; flex-direction:column; gap:12px; }
+    .trades-head .tag { display:inline-block; padding:3px 10px; border-radius:999px; background:var(--accent); color:var(--accent-ink);
+      font:700 11px var(--font-mono); letter-spacing:.12em; text-transform:uppercase; }
+    .trades-head .state-hint { margin-top:8px; }
+    .trades-empty { padding:22px; text-align:center; color:var(--muted); border:1px dashed var(--line-strong); border-radius:var(--control-radius); }
+    .trade-item { display:flex; gap:12px; padding:12px 14px; border:1px solid var(--line); border-radius:var(--control-radius); background:var(--surface); font-size:15px; }
+    .trade-item.mine { border-color:var(--accent-border); box-shadow:inset 3px 0 0 var(--accent); }
+    .trade-item .tid { font:12px var(--font-mono); color:var(--muted); padding-top:2px; }
+    .trade-item .tbody { flex:1; min-width:0; display:flex; flex-direction:column; gap:4px; }
+    .trade-item .pr { font:12px var(--font-mono); color:var(--muted); }
+    .trade-item .swap { color:var(--accent); font-weight:700; }
+    .trade-item .tmeta { font-size:13px; color:var(--muted); }
+    .trade-item .tmeta b { color:var(--ink); }
+    .trade-item .twarn { font-size:13px; font-weight:600; color:var(--danger); }

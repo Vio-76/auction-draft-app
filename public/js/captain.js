@@ -65,7 +65,7 @@ function render(state) {
     state.player, state.playerImage, state.priceCeiling, state.highestBid, state.byCaptain,
     state.yourMaxBid, state.smallBlind, state.openPlayers,
     state.youAreFull, state.sellMode, state.youAreBroke, state.yourOpenSlots,
-    state.fillPicker, state.isYourFillPick, state.fillPosition, state.fillPickGroups,
+    state.fillPicker, state.isYourFillPick, state.fillPosition, state.fillPickGroups, state.trades,
   ]);
   if (key === lastKey) return;
   lastKey = key;
@@ -96,9 +96,8 @@ function render(state) {
     }
   } else if (state.phase === STATUSES.BIDDING) {
     renderRegularBid(root, state);
-  } else if (state.phase === STATUSES.TRADING) {   // trading window (#2 / #12)
-    root.innerHTML = '<div class="waiting">Trading window — captains are negotiating.' +
-      '<span class="state-hint">The admin enters the agreed trades; they apply when the window closes.</span></div>';
+  } else if (state.phase === STATUSES.TRADING) {   // trading window (#2 / #12): every pending trade
+    renderTrades(root, state);
     return;
   } else if (state.paused) {   // admin pause mid-auction (status CLOSED internally)
     root.innerHTML = '<div class="waiting">The auction is paused.' +
@@ -120,6 +119,32 @@ function render(state) {
     const el = document.getElementById(focusedId);
     if (el) el.focus();
   }
+}
+
+// ----- trading window (#2 / #12) -----
+
+const tMoney = (n) => (n < 0 ? '−$' + -n : '$' + n);
+/** The pending trades (all captains see all of them), in the order they apply when the admin closes
+ *  the window, with the payment, the budgets they leave and the warnings to discuss. */
+function renderTrades(root, state) {
+  const t = state.trades || {};
+  const list = t.pending || [];
+  const me = state.captain;
+  const end = t.window === 'END';
+  let html = '<div class="panel trades-panel"><div class="trades-head"><span class="tag">' + (end ? 'End trading window' : 'Trading window') + '</span>' +
+    '<span class="state-hint">Captains are negotiating. The admin enters the agreed trades; they apply in this order when the window closes.' +
+    (end ? ' No money changes hands in the end window.' : ' A player keeps their price, so the price difference is paid from the budget.') + '</span></div>';
+  if (!list.length) html += '<div class="trades-empty">No trades entered yet.</div>';
+  for (const x of list) {
+    const mine = x.a.name === me || x.b.name === me;
+    const side = (s) => '<b>' + esc(s.name) + '</b> gives ' + s.players.map((p) => esc(p.name) + ' <span class="pr">$' + p.price + '</span>').join(', ');
+    html += '<div class="trade-item' + (mine ? ' mine' : '') + '"><span class="tid">#' + x.id + '</span><div class="tbody">' +
+      '<div>' + side(x.a) + ' <span class="swap">⇄</span> ' + side(x.b) + '</div>' +
+      '<div class="tmeta">' + (x.pays ? '<b>' + esc(x.pays.from) + ' pays ' + esc(x.pays.to) + ' $' + x.pays.amount + '</b> · ' : !end ? 'Even · ' : '') +
+      'budgets after: ' + esc(x.a.name) + ' ' + tMoney(x.aLeft) + ', ' + esc(x.b.name) + ' ' + tMoney(x.bLeft) + '</div>' +
+      x.warnings.concat(x.errors).map((w) => '<div class="twarn">⚠ ' + esc(w) + '</div>').join('') + '</div></div>';
+  }
+  root.innerHTML = html + '</div>';
 }
 
 // ----- fill-up round (#7) -----

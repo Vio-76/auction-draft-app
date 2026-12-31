@@ -685,3 +685,49 @@
     .stage-ghost { background:linear-gradient(160deg, #cfe9da, #7fb59a 60%, #4c7f68); color:#1f3d30; font:700 52px var(--font-display);
       display:flex; align-items:center; justify-content:center; padding:0; border:0; }
     .stage-ghost img { width:100%; height:100%; object-fit:cover; display:block; }
+
+    /* Traded mark (#2 / #12): ⇄ after a traded player's name (before the card dot); the hover tip
+       says from which team and in which window. */
+    .traded-mark { flex:none; font:700 14px/1 var(--font-body); color:var(--accent); cursor:default; }
+
+    /* Trade reveal (#2 / #12): team A left, team B right, the arrows + payment in the middle. The
+       cards arc over to the other side (stage.js), a coin slides from payer to receiver, then the new
+       budgets fade in and the cards fly into their team slots. */
+    .stage .scene.trade { grid-template-columns:1fr 230px 1fr; }
+    .stage .tr-side { display:flex; flex-direction:column; gap:10px; min-width:0; }
+    .stage .tr-side.l { justify-self:end; align-items:flex-end; text-align:right; }
+    .stage .tr-side.r { justify-self:start; align-items:flex-start; text-align:left; }
+    .stage .tr-team { display:flex; align-items:center; gap:12px; }
+    .stage .tr-side.l .tr-team { flex-direction:row-reverse; }
+    .stage .tr-team .slogo { width:48px; height:48px; box-shadow:0 0 0 3px rgba(255,255,255,.2); }
+    .stage .tr-name small { display:block; margin-top:2px; font:13px var(--font-mono); color:var(--stage-muted); }
+    .stage .tr-gives { font:700 10px var(--font-mono); letter-spacing:.16em; text-transform:uppercase; color:var(--stage-muted); }
+    .stage .tr-cards { display:flex; gap:12px; min-height:138px; }
+    .stage .tr-card { width:84px; display:flex; flex-direction:column; align-items:center; gap:3px; will-change:transform; }
+    .stage .tr-card .im { width:84px; height:112px; border-radius:7px; overflow:hidden; display:grid; place-items:center;
+      background:linear-gradient(160deg, #cfe9da, #7fb59a 60%, #4c7f68); color:#1f3d30; font:700 34px var(--font-display);
+      box-shadow:0 10px 22px -10px rgba(0,0,0,.7); }
+    .stage .tr-card .im img { width:100%; height:100%; object-fit:cover; display:block; }
+    .stage .tr-card .nm { max-width:96px; font:600 13px var(--font-body); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .stage .tr-card .pr { font:700 12px var(--font-mono); color:var(--stage-muted); }
+    .stage .tr-left { font:13px var(--font-mono); color:var(--stage-muted); opacity:0; transform:translateY(6px); transition:opacity .4s, transform .4s; }
+    .stage .tr-left b { color:var(--stage-ink); font-size:16px; }
+    .stage .scene.trade.budgets .tr-left { opacity:1; transform:none; }
+    .stage .tr-mid { display:flex; flex-direction:column; align-items:center; gap:12px; text-align:center; }
+    .stage .tr-arrows { font:700 64px/1 var(--font-body); color:var(--stage-accent); transition:transform .6s cubic-bezier(.3,1.4,.5,1); }
+    .stage .scene.trade.swapped .tr-arrows { transform:rotate(180deg); }
+    .stage .tr-pay { font:14px var(--font-body); color:var(--stage-muted); opacity:0; transition:opacity .4s; }
+    .stage .tr-pay b { color:var(--stage-ink); }
+    .stage .tr-pay .amt { display:block; margin-top:4px; font:700 30px var(--font-mono); color:var(--stage-leader); }
+    .stage .scene.trade.paid .tr-pay { opacity:1; }
+    .stage .tr-coin { position:absolute; left:0; top:0; margin:-22px 0 0 -22px; width:44px; height:44px; border-radius:50%; display:grid; place-items:center;
+      background:radial-gradient(circle at 35% 30%, #fff6c8, #e6c35a 55%, #a8852a); color:#4a3a0c; font:800 13px var(--font-mono);
+      box-shadow:0 4px 10px rgba(0,0,0,.5); opacity:0; pointer-events:none; z-index:3; }
+    @media (max-width:999px) {
+      .stage .tr-side.l, .stage .tr-side.r { align-items:center; text-align:center; justify-self:auto; }
+      .stage .tr-side.l .tr-team { flex-direction:row; }
+    }
+    .stage[data-scene=trade] .stage-plinth { opacity:0; }   /* the trade reveal has no pedestal */
+    .stage .tr-gives .g2, .stage .scene.trade.swapped .tr-gives .g1 { display:none; }
+    .stage .scene.trade.swapped .tr-gives .g2 { display:inline; }
+    .stage .tr-left.neg b { color:var(--stage-over); }

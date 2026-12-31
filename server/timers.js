@@ -17,6 +17,7 @@ const trade = require('./logic/trade');
 const log = require('./auditLog');
 
 let interval = null;
+let wasLive = false;   // something time-based was showing on the last tick
 
 function tick() {
   let changed = false;
@@ -38,7 +39,11 @@ function tick() {
   const s = state.settings;
   const live = s.status === STATUS.OPENING || s.status === STATUS.BIDDING
     || !!sell.recentSoldMessage() || !!sell.recentOpeningMessage() || !!trade.currentReveal();
-  if (live) markChanged(); // no state change — just re-push time-derived fields (banners expire on time)
+  // No state change — just re-push time-derived fields (banners expire on time). One more push on the
+  // tick it ends, so a banner / trade reveal that runs out while nothing else is live (e.g. FINISHED)
+  // still disappears.
+  if (live || wasLive) markChanged();
+  wasLive = live;
 }
 
 function start() {

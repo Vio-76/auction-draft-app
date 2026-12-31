@@ -1478,3 +1478,32 @@ test('trading: the audit log records the window, every trade entered / deleted, 
   ]);
   log.clearAll();
 });
+
+test('trading payloads: captains see the pending trades, the board gets the reveal and the ⇄ marks', () => {
+  const { caps: [A, B], T } = tradeSetup({ tradeMessageSeconds: 5 });
+  admin.startAuction();
+  admin.openTrading();
+  admin.addTrade(T(A, ['Faker'], B, ['Chovy']));
+  const cs = payload.buildCaptainState(state.captains[2]);           // C, not in the trade: still sees it
+  assert.equal(cs.phase, STATUS.TRADING);
+  assert.equal(cs.trades.window, 'MIDDLE');
+  assert.deepEqual(cs.trades.pending.map((t) => [t.a.name, t.b.name, t.pays]), [['A', 'B', { from: 'B', to: 'A', amount: 5 }]]);
+  assert.equal(cs.trades.busy, undefined);                             // admin-only fields stay off the captain page
+  assert.equal(payload.buildBoardState().tradeReveal, null);           // nothing public before the close
+
+  admin.closeTrading();
+  const bs = payload.buildBoardState();
+  const r = bs.tradeReveal;
+  assert.equal(r.index, 0);
+  assert.equal(r.count, 1);
+  assert.deepEqual([r.a.captain, r.a.players.map((p) => p.name), r.a.left], ['A', ['Faker'], 25]);
+  assert.deepEqual(r.pays, { from: 'B', to: 'A', amount: 5 });
+  assert.deepEqual(r.moves, [{ index: 0, to: { B: ['Faker'], A: ['Chovy'] } }]);
+  const slot = (cap, name) => bs.teams.find((t) => t.captain === cap).players.find((p) => p.name === name);
+  assert.deepEqual(slot('B', 'Faker').traded, [{ from: 'A', window: 'MIDDLE' }]);
+  assert.equal(slot('A', 'Bin').traded, null);
+  state.settings.showBudgetOnBoard = false;                            // budgets off: the reveal hides them too
+  assert.equal(payload.buildBoardState().tradeReveal.a.left, null);
+  state.clocks.lastTrades.at -= 6000;                                  // 5s per trade: over
+  assert.equal(payload.buildBoardState().tradeReveal, null);
+});

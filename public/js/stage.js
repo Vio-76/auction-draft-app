@@ -7,13 +7,16 @@
                bids hidden on the board (showBidOnBoard off) just "Bidding in progress" + the "?" block
      sold      the sold stamp; the card then flies into the winner's team slot
      fillup    who is picking in the fill-up round
+     trade     after a trading window closes: one trade at a time (cards swap sides, the payment
+               slides across, the cards fly into the team slots), tradeMessageSeconds each
      finished  curtain closed, "Draft complete"
    Below the stage a row of paddles, one per team (renderPaddles), and in the bidding scene the
    last 3 bids (renderBidList); both read stage.bids, which the server only sends with bids public.
    The art (curtain, pedestal, marble block, stage front) is painted once. Loaded before board.js;
    uses its globals (cardEls, openCard, roleOf, esc, setLink, linkHtml) at render time. */
 
-const STAGE = { scene: '', soldSig: '', cardSig: '', card: null, first: true, padSig: '', pads: {} };
+const STAGE = { scene: '', soldSig: '', cardSig: '', card: null, first: true, padSig: '', pads: {},
+  tradeAt: '', tradeKey: '', tradeHolds: null };   // trade reveal: its run, the trade showing, held teams/slots
 
 // ----- static art -----
 
@@ -101,6 +104,7 @@ function stageScene(state) {
   const phase = state.turn && state.turn.phase;
   const st = state.stage || {};
   const sold = state.soldMessage;
+  if (state.tradeReveal) return 'trade';                    // a trading window just closed: its trades first
   if (sold && sold.kind !== 'pick') return 'sold';          // the sale result first (even the one that finishes the auction)
   if (phase === 'FINISHED') return 'finished';
   if (phase === 'FILLUP') return 'fillup';
@@ -217,6 +221,9 @@ function renderStage(state) {
     setText(document.getElementById('sold-amount'), '$' + m.bid);
     over = !!m.over;
     setPedestal({ image: m.image, player: m.player }, false);
+  } else if (scene === 'trade') {
+    renderTrade(state.tradeReveal, teamOf);
+    setPedestal(null, false);
   } else if (scene === 'fillup') {
     const fu = state.fill || {};
     const picker = (fu.active || fu.paused) && fu.order && fu.order[0];
@@ -243,6 +250,7 @@ function renderStage(state) {
     bids: st.bids || [],
     leader: scene === 'sold' ? state.soldMessage.winner : scene === 'bidding' && lb ? lb.byCaptain : '',
     turn: scene === 'opening' ? current : scene === 'fillup' && fu.active && fu.order && fu.order[0] ? fu.order[0].name : '',
+    pair: scene === 'trade' ? [state.tradeReveal.a.captain, state.tradeReveal.b.captain] : [],   // the two trading teams
   });
   renderBidList(scene === 'bidding' ? st.bids || [] : [], teamOf);
 
@@ -254,6 +262,7 @@ function renderStage(state) {
     for (const r of document.querySelectorAll('.roster-row.incoming')) r.classList.remove('incoming');
     if (soldSig && !STAGE.first) flySold(m);
   }
+  if (!state.tradeReveal && STAGE.tradeAt) endTradeReveal();   // the reveal is over: let go of anything still held
   STAGE.first = false;
 }
 
@@ -313,9 +322,10 @@ function renderPaddles(teams, scene, o) {
     const pad = STAGE.pads[t.captain];
     if (!pad) continue;
     const lead = lot && !!o.leader && t.captain === o.leader;
+    const inPair = (o.pair || []).includes(t.captain);
     // Full / broke sit out (greyed, with the word); in the fill-up round the broke teams are the ones picking.
     const sitsOut = scene === 'fillup' ? t.full : (t.full || t.broke);
-    const gone = sitsOut && scene !== 'pre' && scene !== 'finished' && !lead;
+    const gone = sitsOut && scene !== 'pre' && scene !== 'finished' && !lead && !inPair;
     const bid = t.captain in lastBid;
     pad.classList.toggle('lead', lead);
     pad.classList.toggle('bid', bid);
@@ -323,7 +333,7 @@ function renderPaddles(teams, scene, o) {
     const out = scene === 'bidding' && !!t.pricedOut && !lead && !gone;
     pad.classList.toggle('out', out);
     pad.classList.toggle('gone', gone);
-    pad.classList.toggle('turn', !!o.turn && t.captain === o.turn);
+    pad.classList.toggle('turn', (!!o.turn && t.captain === o.turn) || inPair);
     setText(pad.querySelector('.bidno'), bid ? '$' + lastBid[t.captain] : '');
     setText(pad.querySelector('.state'), gone ? (t.full ? 'FULL' : 'BROKE') : out ? 'PRICED OUT' : '');
   }
@@ -454,4 +464,163 @@ function fly(fromEl, toEl, ms, lift) {
     { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + s + ')', opacity: 0.15 },
   ], { duration: ms, easing: 'cubic-bezier(.45,0,.25,1)' });
   return anim.finished.then(() => g.remove(), () => g.remove());
+}
+
+// ----- trade reveal (#2 / #12) -----
+// The whole reveal arrives at once in the payload that closes the window (the trades are applied, the
+// team cards already show the new rosters). So, like a sale, board.js asks first (stageTradeHold):
+// the teams of every trade still to show keep their budget, and the moved players' slots stay empty
+// (.incoming), until that trade's cards land. Timings follow the trade's seconds (T): swap at
+// 12-42% of T, the coin 45-60%, budgets from 58%, the flight into the slots from 68%.
+
+/** board.js, before it paints the cards: on a new reveal, the teams to hold (budget) by trade.
+ *  Returns null when there's nothing new to hold. */
+function stageTradeHold(state) {
+  const r = state && state.tradeReveal;
+  if (!r || STAGE.first) return null;
+  const at = r.key.split('|')[0];
+  if (at === STAGE.tradeAt) return null;
+  STAGE.tradeAt = at;
+  STAGE.tradeHolds = { teams: {}, moves: r.moves.filter((m) => m.index >= r.index) };
+  for (const m of STAGE.tradeHolds.moves) for (const team in m.to) STAGE.tradeHolds.teams[team] = (STAGE.tradeHolds.teams[team] || 0) + 1;
+  return STAGE.tradeHolds;
+}
+
+/** board.js, after it painted the cards: hide the moved players' slots until their card lands. */
+function stageTradeSlots() {
+  const h = STAGE.tradeHolds;
+  if (!h) return;
+  for (const m of h.moves) for (const team in m.to) for (const name of m.to[team]) {
+    const slot = tradeSlot(team, name);
+    if (slot && !slot.row.classList.contains('landed')) slot.row.classList.add('incoming');
+  }
+}
+function tradeSlot(team, name) {
+  const card = typeof cardEls !== 'undefined' ? cardEls[team] : null;
+  return card ? card.slots.find((sl) => sl.name.textContent === name) || null : null;
+}
+
+function tradeCardHtml(p) {
+  return '<div class="tr-card" data-player="' + esc(p.name) + '"><div class="im">' + (p.image ? '<img src="' + esc(p.image) + '" alt="" decoding="async">' : esc(initial(p.name))) + '</div>'
+    + '<div class="nm">' + esc(p.name) + '</div><div class="pr">$' + esc(p.price) + '</div></div>';
+}
+function tradeSideHtml(x, other, teamOf) {
+  const t = teamOf(x.captain);
+  const logo = t && t.teamLogo ? '<div class="slogo"><img src="' + esc(t.teamLogo) + '" alt=""></div>' : '';
+  const sum = (ps) => ps.reduce((n, p) => n + (Number(p.price) || 0), 0);
+  return '<div class="tr-team">' + logo + '<div class="tr-name"><div class="st-mid">' + esc(x.captain) + '</div>'
+    + (t && t.teamName ? '<small>' + esc(t.teamName) + '</small>' : '') + '</div></div>'
+    + '<div class="tr-gives"><span class="g1">gives $' + sum(x.players) + '</span><span class="g2">gets $' + sum(other.players) + '</span></div>'   // flips with the swap
+    + '<div class="tr-cards">' + x.players.map(tradeCardHtml).join('') + '</div>'
+    + (x.left != null ? '<div class="tr-left' + (x.left < 0 ? ' neg' : '') + '">new budget <b>' + (x.left < 0 ? '−$' + -x.left : '$' + x.left) + '</b></div>' : '');   // below $0: warning red
+}
+
+/** Builds the trade showing (once per trade) and starts its animation. */
+function renderTrade(r, teamOf) {
+  if (!r || r.key === STAGE.tradeKey) return;
+  STAGE.tradeKey = r.key;
+  const scene = document.querySelector('.scene.trade');
+  scene.classList.remove('swapped', 'paid', 'budgets');
+  for (const t of STAGE.tradeTimers || []) clearTimeout(t);
+  STAGE.tradeTimers = [];
+  setText(document.getElementById('tr-tag'), (r.window === 'END' ? 'End trade ' : 'Trade ') + (r.index + 1) + ' / ' + r.count);
+  const A = document.getElementById('tr-a'), B = document.getElementById('tr-b');
+  A.innerHTML = tradeSideHtml(r.a, r.b, teamOf);
+  B.innerHTML = tradeSideHtml(r.b, r.a, teamOf);
+  const pay = document.getElementById('tr-pay');
+  pay.innerHTML = r.pays ? '<b>' + esc(r.pays.from) + '</b> pays <b>' + esc(r.pays.to) + '</b><span class="amt">$' + esc(r.pays.amount) + '</span>'
+    : r.window === 'MIDDLE' ? 'Even trade' : '';
+  const T = Math.max(1500, (r.seconds || 5) * 1000);
+  const late = r.msLeft < T * 0.7;   // the page opened in the middle of this trade: show the end state
+  // Coming from the closed curtain (the first trade): wait for it to open, then fit the rest in.
+  const wait = STAGE.scene === 'trade' ? 0 : Math.min(1200, T * 0.3);
+  const at = (k, fn) => STAGE.tradeTimers.push(setTimeout(fn, late ? 0 : wait + (T - wait) * k));
+  const span = T - wait;
+  at(0.12, () => swapTradeCards(A, B, late ? 0 : span * 0.3));
+  at(0.45, () => slideCoin(r, A, B, late ? 0 : span * 0.15));
+  at(0.58, () => scene.classList.add('budgets'));
+  at(0.68, () => flyTradeCards(r, A, B, span * 0.2));
+}
+
+/** Each side's cards arc over to the other side (they keep the end position). */
+function swapTradeCards(A, B, ms) {
+  const box = (el) => el.querySelector('.tr-cards').getBoundingClientRect();
+  const ra = box(A), rb = box(B);
+  const move = (cards, from, to, up) => {
+    const n = cards.length;
+    cards.forEach((c, i) => {
+      const cr = c.getBoundingClientRect();
+      // land in the other side's card row, spread the same way
+      const w = cr.width + 12, start = to.left + to.width / 2 - (n * w - 12) / 2;
+      const dx = start + i * w - cr.left, dy = to.top - from.top;
+      const kf = [{ transform: 'translate(0,0)' }, { transform: 'translate(' + dx / 2 + 'px,' + (dy / 2 - up) + 'px) rotate(' + (up > 0 ? -6 : 6) + 'deg)' }, { transform: 'translate(' + dx + 'px,' + dy + 'px)' }];
+      c.animate(kf, { duration: Math.max(1, ms), easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' });
+    });
+  };
+  move([...A.querySelectorAll('.tr-card')], ra, rb, 70);
+  move([...B.querySelectorAll('.tr-card')], rb, ra, -40);
+  document.querySelector('.scene.trade').classList.add('swapped');
+}
+
+/** Middle window: a coin with the amount slides from the payer to the receiver. */
+function slideCoin(r, A, B, ms) {
+  const scene = document.querySelector('.scene.trade');
+  scene.classList.add('paid');
+  if (!r.pays) return;
+  const coin = document.getElementById('tr-coin');
+  coin.textContent = '$' + r.pays.amount;
+  const sr = scene.getBoundingClientRect();
+  const fromEl = r.pays.from === r.a.captain ? A : B, toEl = fromEl === A ? B : A;
+  const c = (el) => { const b = el.querySelector('.tr-team').getBoundingClientRect(); return { x: b.left + b.width / 2 - sr.left, y: b.top + b.height / 2 - sr.top }; };
+  const p0 = c(fromEl), p1 = c(toEl);
+  coin.animate([
+    { transform: 'translate(' + p0.x + 'px,' + p0.y + 'px) scale(.6)', opacity: 0 },
+    { transform: 'translate(' + ((p0.x + p1.x) / 2) + 'px,' + (Math.min(p0.y, p1.y) - 50) + 'px) scale(1.15)', opacity: 1, offset: 0.5 },
+    { transform: 'translate(' + p1.x + 'px,' + p1.y + 'px) scale(.7)', opacity: 0 },
+  ], { duration: Math.max(1, ms * 2), easing: 'ease-in-out' });
+}
+
+/** The cards fly from the stage into their new team slots; the slot and the team's budget come back
+ *  when the card lands (the budget counts to its new value once the team's last trade has landed). */
+function flyTradeCards(r, A, B, ms) {
+  const h = STAGE.tradeHolds;
+  const move = h && h.moves.find((m) => m.index === r.index);
+  if (!move) return;
+  h.moves = h.moves.filter((m) => m !== move);
+  const flights = [];
+  for (const [side, team] of [[A, r.b.captain], [B, r.a.captain]]) {
+    for (const c of side.querySelectorAll('.tr-card')) {
+      const slot = tradeSlot(team, c.dataset.player);
+      if (!slot || STAGE.scene !== 'trade' || !c.offsetWidth) { if (slot) landSlot(slot); continue; }
+      flights.push(fly(c.querySelector('.im'), slot.row, Math.max(300, ms), 90).then(() => landSlot(slot)));   // the image box, like the sold card
+      c.style.visibility = 'hidden';
+    }
+  }
+  Promise.all(flights).then(() => {
+    for (const team of [r.a.captain, r.b.captain]) {
+      if (!h.teams[team]) continue;
+      if (--h.teams[team] <= 0) { delete h.teams[team]; releaseTradeTeam(team); }
+    }
+  });
+}
+function landSlot(slot) {
+  slot.row.classList.remove('incoming');
+  slot.row.classList.add('landed');
+  setTimeout(() => slot.row.classList.remove('landed'), 1300);
+}
+function releaseTradeTeam(team) {
+  const card = typeof cardEls !== 'undefined' ? cardEls[team] : null;
+  if (!card) return;
+  releaseBudget(card, 900);
+  card.el.classList.remove('pulse'); void card.el.offsetWidth; card.el.classList.add('pulse');
+}
+
+/** The reveal ended (or was cut short): show every slot and budget as they are now. */
+function endTradeReveal() {
+  const h = STAGE.tradeHolds;
+  STAGE.tradeAt = ''; STAGE.tradeKey = ''; STAGE.tradeHolds = null;
+  for (const t of STAGE.tradeTimers || []) clearTimeout(t);
+  STAGE.tradeTimers = [];
+  for (const r of document.querySelectorAll('.roster-row.incoming')) r.classList.remove('incoming');
+  if (h) for (const team in h.teams) releaseTradeTeam(team);
 }

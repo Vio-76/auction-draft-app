@@ -76,6 +76,19 @@
           <div class="col3"><div class="st-amount" id="sold-amount"></div></div>
         </div>
 
+        <!-- Trade reveal (#2 / #12): after a trading window closes, one trade at a time. The cards swap
+             sides, the payment slides across (middle window), then the cards fly into the team slots. -->
+        <div class="scene trade" data-scene="trade">
+          <div class="tr-side l" id="tr-a"></div>
+          <div class="tr-mid">
+            <span class="st-tag" id="tr-tag">Trade</span>
+            <div class="tr-arrows" aria-hidden="true">⇄</div>
+            <div class="tr-pay" id="tr-pay"></div>
+          </div>
+          <div class="tr-side r col3" id="tr-b"></div>
+          <div class="tr-coin" id="tr-coin" aria-hidden="true"></div>
+        </div>
+
         <div class="scene center" data-scene="fillup">
           <span><span class="st-tag" id="fill-tag">Fill-up round</span></span>
           <div class="st-big" id="fill-name"></div>

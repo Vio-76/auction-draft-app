@@ -116,6 +116,9 @@ function buildCaptainState(captain) {
     if (result.isYourFillPick) result.fillPickGroups = fillup.pickGroups();
   }
 
+  // Trading window (#2 / #12): every captain sees all pending trades, with their warnings.
+  if (phase === STATUS.TRADING) result.trades = buildTradeState(false);
+
   const soldMessage = sell.recentSoldMessage();
   if (soldMessage) result.soldMessage = soldMessage;
 
@@ -136,6 +139,7 @@ function buildBoardState() {
   const finished = s.status === STATUS.FINISHED;
   const identity = finished || !!s.teamIdentityAlways;   // team name + logo visible on the board?
 
+  const marks = trade.tradedMarks();   // traded players still on the team a trade moved them to (⇄)
   const teams = caps.map((c) => {
     const drafted = draftedPlayers(c.id);
     const players = [];
@@ -144,7 +148,8 @@ function buildBoardState() {
       // coCaptain: drawn under the captain with the co-captain crown (draftedPlayers puts it first).
       players.push({ name: p ? p.name : '', price: p ? p.price : 0, coCaptain: !!(p && p.coCaptain),
         // player card (#8) + the card caption's role/tier
-        image: team.playerImageUrl(p), role: p ? (p.role || '') : '', tierId: p && team.tierById(p.tierId) ? p.tierId : null });
+        image: team.playerImageUrl(p), role: p ? (p.role || '') : '', tierId: p && team.tierById(p.tierId) ? p.tierId : null,
+        traded: p && marks[p.id] ? marks[p.id] : null });   // [{ from, window }] oldest first
     }
     const maxBid = team.captainMaxBid(c);
     const spent = team.spentByCaptain(c);
@@ -241,7 +246,27 @@ function buildBoardState() {
     // Timed "sold" banner (same as the captain page). Ungated: the sale result (player/winner/price)
     // is already public on the board — sold players show with their price in the team rosters.
     soldMessage: boardSoldMessage(identity && s.showTeamNameOnBoard),
+    tradeReveal: boardTradeReveal(s.showBudgetOnBoard),
     stage: buildStageInfo(),
+  };
+}
+
+/** The trade reveal after a trading window closed (public: the trades are applied and on the team
+ *  cards now): the trade showing, which one of how many, and its seconds. New budgets only with
+ *  the budget setting on. null when no reveal is playing. */
+function boardTradeReveal(showBudget) {
+  const r = trade.currentReveal();
+  if (!r) return null;
+  const t = r.trades[r.index];
+  const side = (x) => ({ captain: x.name, players: x.players.map((p) => ({ name: p.name, price: p.price, image: p.image || '' })), left: showBudget ? x.left : null });
+  const nm = (id) => (id === t.a.captainId ? t.a.name : t.b.name);
+  return {
+    key: r.at + '|' + r.index, window: r.window, index: r.index, count: r.trades.length, seconds: r.seconds,
+    msLeft: Math.max(0, r.at + (r.index + 1) * r.seconds * 1000 - Date.now()),
+    a: side(t.a), b: side(t.b),
+    pays: t.pays ? { from: nm(t.pays.from), to: nm(t.pays.to), amount: t.pays.amount } : null,
+    // every move of the whole reveal (newest team per player), so the board can hold those slots + budgets
+    moves: r.trades.map((x, i) => ({ index: i, to: { [x.b.name]: x.a.players.map((p) => p.name), [x.a.name]: x.b.players.map((p) => p.name) } })),
   };
 }
 
