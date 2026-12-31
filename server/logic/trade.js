@@ -315,22 +315,17 @@ function reset() {
 
 // ----- the traded mark -----
 
-/** { playerId: [{ from, window }, …] } (oldest first) for players still on the team their latest
- *  trade moved them to. A player sent back to the pool or moved by hand afterwards loses the mark. */
+/** { playerId: [{ from, window }, …] } (oldest first) for every player a trade moved this run. The
+ *  mark is permanent (user decision): it stays on whatever team the player is on, also after a move
+ *  by hand or Unassign + Assign; only Start auction (which clears the trades) removes it. */
 function tradedMarks() {
-  const hist = {};
+  const out = {};
   for (const t of appliedTrades().sort((x, y) => (x.appliedAt || 0) - (y.appliedAt || 0) || x.id - y.id)) {
     const s = t.snap;
     if (!s) continue;
-    const add = (p, from, to) => { (hist[p.id] = hist[p.id] || []).push({ from, to, window: t.window }); };
-    for (const p of s.a.players) add(p, s.a.name, s.b.captainId);
-    for (const p of s.b.players) add(p, s.b.name, s.a.captainId);
-  }
-  const out = {};
-  for (const id in hist) {
-    const p = playerById(Number(id));
-    const last = hist[id][hist[id].length - 1];
-    if (p && p.status === PLAYER_STATUS.SOLD && p.captainId === last.to) out[id] = hist[id].map((h) => ({ from: h.from, window: h.window }));
+    const add = (p, from) => { if (playerById(p.id)) (out[p.id] = out[p.id] || []).push({ from, window: t.window }); };
+    for (const p of s.a.players) add(p, s.a.name);
+    for (const p of s.b.players) add(p, s.b.name);
   }
   return out;
 }

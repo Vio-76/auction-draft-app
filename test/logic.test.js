@@ -1401,9 +1401,14 @@ test('trading: closing applies trades in order — prices travel, the difference
   // the next turn's clock waits for the reveal (2 trades × 5s)
   assert.equal(state.settings.status, STATUS.OPENING);
   assert.ok(state.clocks.openingDeadline - Date.now() > 30 * 1000 + 9 * 1000);
-  // moved by hand afterwards: the mark goes
+  // the mark is permanent: a move by hand or Unassign + Assign keeps it; only Start auction clears it
   admin.assignPlayerToTeam(pid('Faker'), C.id, 25);
-  assert.equal(trade.tradedMarks()[pid('Faker')], undefined);
+  assert.deepEqual(trade.tradedMarks()[pid('Faker')], [{ from: 'A', window: 'MIDDLE' }]);
+  admin.removePlayerFromTeam(pid('Faker'));
+  admin.assignPlayerToTeam(pid('Faker'), A.id, 25);
+  assert.deepEqual(trade.tradedMarks()[pid('Faker')], [{ from: 'A', window: 'MIDDLE' }]);
+  admin.startAuction();
+  assert.deepEqual(trade.tradedMarks(), {});
 });
 
 test('trading: the end window needs equal counts, warns below $0, and finishes on close; close is refused if a trade broke', () => {
