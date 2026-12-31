@@ -8,7 +8,7 @@
 
 // ----- Status / mode enums (stored as these exact strings) -----
 // FILLUP (#7): after the auction phase, broke captains fill their remaining slots with $0 picks.
-const STATUS = { OPENING: 'OPENING', BIDDING: 'BIDDING', CLOSED: 'CLOSED', FILLUP: 'FILLUP', FINISHED: 'FINISHED' };
+const STATUS = { OPENING: 'OPENING', BIDDING: 'BIDDING', CLOSED: 'CLOSED', FILLUP: 'FILLUP', TRADING: 'TRADING', FINISHED: 'FINISHED' };
 const SELL_MODE = { AUTO: 'AUTO', MANUAL: 'MANUAL' };
 const TURN_ORDER = { WATERFALL: 'WATERFALL', SNAKE: 'SNAKE' };
 const TURN_DIR = { DOWN: 1, UP: -1 };          // numeric for the walker; serialized as DOWN/UP
@@ -56,6 +56,15 @@ const DEFAULT_SETTINGS = {
   // can undo a mistaken finish. null = a natural finish (or not finished).
   finishedFrom:       null,
   closeCurtainOnPause: false,      // board: pausing closes the stage curtain (false = the scene stays, tagged Paused)
+  // Trading windows (#2 / #12), see logic/trade.js. tradeThreshold: the middle window opens after a
+  // sale once the empty slots of all teams together are down to this (null = no middle window);
+  // middleTradeDone: it already happened this run (auction run memory, admin-editable);
+  // trading: { window } while a window is open; trades: pending + applied trades.
+  tradeThreshold:     null,
+  middleTradeDone:    false,
+  trading:            null,
+  trades:             [],
+  tradeMessageSeconds: 5,         // board: how long each trade shows in the reveal after a window closes
 };
 
 // ----- Roles (board grouping + per-team role flags) -----

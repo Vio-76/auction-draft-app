@@ -22,7 +22,8 @@ const state = {
   bidLog: { playerId: null, bids: [] },   // bids: [{ captainId, bid }]
   // Ephemeral clocks (were Apps Script script properties) — never persisted.
   // lastOpening: snapshot of the most recent opening bid (for the timed announcement banner).
-  clocks: { openingDeadline: 0, lastBidTime: 0, lastSold: null, lastOpening: null, previousSellMode: null },
+  // lastTrades: the trades of the window just closed (the board's trade reveal).
+  clocks: { openingDeadline: 0, lastBidTime: 0, lastSold: null, lastOpening: null, lastTrades: null, previousSellMode: null },
 };
 
 // ----- load -----

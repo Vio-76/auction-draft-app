@@ -19,6 +19,7 @@ const team = require('./logic/team');
 const turn = require('./logic/turn');
 const sell = require('./logic/sell');
 const fillup = require('./logic/fillup');
+const trade = require('./logic/trade');
 
 function commit() {
   // The pause only means something while CLOSED: anything that moved the status on (Resume, a phase
@@ -52,11 +53,14 @@ function normalizeSeats() {
  *    already broke), the fill-up round,
  *  - current player bidding memory: the block, its bids, the opening / sold announcements,
  *  - a pause or a manual finish,
+ *  - the trading windows: every trade (pending and applied, so the traded marks go too) and the
+ *    middle-window flag,
  *  then starts the turn at the first captain. */
 function startAuction() {
   for (const p of state.players) p.soldSeq = 0;
   for (const c of state.captains) { c.brokeSeq = 0; c.brokeTie = 0; }
   fillup.reset();
+  trade.reset();
   team.clearAuctionBlock();
   state.bidLog = { playerId: null, bids: [] };
   sell.clearLastBidTime();
@@ -99,6 +103,7 @@ const PAUSABLE = [STATUS.OPENING, STATUS.BIDDING, STATUS.FILLUP];
 function resumePoint() {
   const s = state.settings;
   if (s.status === STATUS.CLOSED) return s.paused ? { ...s.paused } : null;
+  if (s.status === STATUS.TRADING) return { from: STATUS.TRADING, seconds: null };   // Set Finished during a window
   if (!PAUSABLE.includes(s.status)) return null;
   let seconds = null;
   if (s.status === STATUS.OPENING) seconds = turn.openingSecondsRemaining();
@@ -112,6 +117,7 @@ function stopClocks() {
 
 function pause() {
   const from = state.settings.status;
+  if (from === STATUS.TRADING) return err('A trading window has no clock to pause. Close it to go on.');
   if (!PAUSABLE.includes(from)) {
     return err(from === STATUS.CLOSED ? 'The auction is already paused.' : 'There is nothing running to pause.');
   }
@@ -195,6 +201,8 @@ function resume() {
     }
   } else if (p.from === STATUS.FILLUP) {
     state.settings.status = STATUS.FILLUP;   // commit() settles it (admin edits while paused)
+  } else if (p.from === STATUS.TRADING) {
+    state.settings.status = STATUS.TRADING;  // back into the window (it kept its pending trades)
   }
   return ok();
 }
@@ -224,6 +232,7 @@ function setStatus(status) {
  */
 function emptyTeams() {
   if (fillup.inRound()) return err(FILLUP_BLOCKED);
+  if (trade.inWindow()) return err('Not while a trading window is open (its trades use the teams). Close it first.');
   for (const p of state.players) {
     // Co-captains are pre-assigned by the admin and belong to their team, so they stay.
     if (p.status === PLAYER_STATUS.SOLD && !p.coCaptain) { p.status = PLAYER_STATUS.OPEN; p.captainId = null; p.price = 0; }
@@ -233,7 +242,7 @@ function emptyTeams() {
 
 // ----- settings -----
 
-const NUMERIC_SETTINGS = ['smallBlind', 'teamBudget', 'teamSlots', 'openingTimeout', 'autoWindow', 'soldCooldown', 'openingMessageSeconds', 'soldMessageSeconds'];
+const NUMERIC_SETTINGS = ['smallBlind', 'teamBudget', 'teamSlots', 'openingTimeout', 'autoWindow', 'soldCooldown', 'openingMessageSeconds', 'soldMessageSeconds', 'tradeMessageSeconds'];
 
 const MAX_BOARD_TITLE = 80;
 
@@ -273,6 +282,16 @@ function updateSettings(patch) {
       state.settings.teamIdentityAlways = (raw === true || raw === 'true' || raw === 1 || raw === '1' || raw === 'on');
     } else if (key === 'showTeamNameOnBoard') {
       state.settings.showTeamNameOnBoard = (raw === true || raw === 'true' || raw === 1 || raw === '1' || raw === 'on');
+    } else if (key === 'tradeThreshold') {
+      // Empty = no middle trading window.
+      if (raw === '' || raw == null) state.settings.tradeThreshold = null;
+      else {
+        const n = Number(raw);
+        if (!Number.isInteger(n) || n < 0) return err('The middle trading window needs a whole number of empty slots ≥ 0 (or empty for none).');
+        state.settings.tradeThreshold = n;
+      }
+    } else if (key === 'middleTradeDone') {
+      state.settings.middleTradeDone = (raw === true || raw === 'true' || raw === 1 || raw === '1' || raw === 'on');
     } else if (key === 'closeCurtainOnPause') {
       state.settings.closeCurtainOnPause = (raw === true || raw === 'true' || raw === 1 || raw === '1' || raw === 'on');
     }
@@ -670,6 +689,17 @@ function removePlayerFromTeam(playerId) {
   return ok();
 }
 
+// ----- trading windows (#2 / #12), see logic/trade.js -----
+
+function wrap(r) { if (!r.ok) return r; commit(); return r; }
+/** Open a trading window by hand (testing / fixing): middle between lots, end once finished. */
+function openTrading() { return wrap(trade.openByAdmin()); }
+/** Close the window: apply the pending trades in order (refused if one is invalid now). */
+function closeTrading() { return wrap(trade.closeWindow()); }
+function addTrade(body) { return wrap(trade.addTrade(body)); }
+function updateTrade(id, body) { return wrap(trade.updateTrade(id, body)); }
+function deleteTrade(id) { return wrap(trade.deleteTrade(id)); }
+
 /** Admin: reorder the fill-up stack (one place up/down). */
 function moveFillUp(captainId, dir) {
   const r = fillup.move(captainId, dir);
@@ -690,4 +720,5 @@ module.exports = {
   addPlayer, updatePlayer, deletePlayer, importPlayers, clearPool,
   setPlayerImage, clearPlayerImage,
   assignPlayerToTeam, removePlayerFromTeam,
+  openTrading, closeTrading, addTrade, updateTrade, deleteTrade,
 };

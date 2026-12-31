@@ -14,6 +14,7 @@ const team = require('./logic/team');
 const turn = require('./logic/turn');
 const sell = require('./logic/sell');
 const fillup = require('./logic/fillup');
+const trade = require('./logic/trade');
 
 // ----- info / rules panel -----
 
@@ -352,6 +353,43 @@ function buildTeamString() {
   }).join(' | ');
 }
 
+// ----- trading windows (#2 / #12) -----
+
+/**
+ * The trades as the admin page and the captain pages show them. pending: the trades entered in the
+ * open window, in order, each with its check (errors block Close; warnings are for discussion) and
+ * the budgets it leaves; history: the applied trades, newest first. `admin` adds what the trade
+ * form needs (projected teams, players already in a trade).
+ */
+function buildTradeState(admin) {
+  const s = state.settings;
+  const w = trade.currentWindow();
+  const nameOf = (id) => (captainById(id) || {}).name || '?';
+  const side = (sd) => ({
+    captainId: sd.captainId, name: nameOf(sd.captainId),
+    players: sd.playerIds.map((id) => { const p = playerById(id); return { id, name: p ? p.name : '?', price: p ? p.price || 0 : 0 }; }),
+  });
+  const pays = (p) => (p ? { from: nameOf(p.from), to: nameOf(p.to), amount: p.amount } : null);
+  const pending = w ? trade.checkAll(trade.pendingTrades(), w).map((c) => ({
+    id: c.trade.id, window: c.trade.window, a: side(c.trade.a), b: side(c.trade.b), pays: pays(c.pays),
+    aLeft: c.aLeft, bLeft: c.bLeft, errors: c.errors, warnings: c.warnings,
+  })) : [];
+  const out = { window: w, pending };
+  if (admin) {
+    out.threshold = s.tradeThreshold;
+    out.middleDone = !!s.middleTradeDone;
+    out.emptySlots = trade.emptySlots();
+    out.projected = w ? trade.projectedTeams(w) : null;
+    out.busy = pending.flatMap((t) => [...t.a.players, ...t.b.players].map((p) => p.id));
+    out.history = trade.appliedTrades().slice().sort((x, y) => (y.appliedAt || 0) - (x.appliedAt || 0) || y.id - x.id)
+      .filter((t) => t.snap)
+      .map((t) => ({ id: t.id, window: t.window, at: t.appliedAt, a: t.snap.a, b: t.snap.b,
+        pays: t.snap.pays ? { from: t.snap.pays.from === t.snap.a.captainId ? t.snap.a.name : t.snap.b.name,
+          to: t.snap.pays.to === t.snap.a.captainId ? t.snap.a.name : t.snap.b.name, amount: t.snap.pays.amount } : null }));
+  }
+  return out;
+}
+
 // ----- admin state (full picture for the admin console) -----
 
 function buildAdminState() {
@@ -388,6 +426,7 @@ function buildAdminState() {
     phase: s.status,
     currentTurnCaptain: s.status === STATUS.FILLUP ? ((fillup.currentPicker() || {}).name || '') : (cur ? cur.name : ''),
     fill: buildFillState(),
+    trades: buildTradeState(true),
     soldArmed: s.status === STATUS.BIDDING && sell.soldButtonUsable(),
     openingSecondsRemaining,
     autoSellSecondsRemaining,

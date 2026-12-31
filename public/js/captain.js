@@ -8,7 +8,7 @@
 const captain = window.CAPTAIN;
 const OPENING_TIMEOUT = window.OPENING_TIMEOUT;
 
-const STATUSES = { OPENING: 'OPENING', BIDDING: 'BIDDING', CLOSED: 'CLOSED', FILLUP: 'FILLUP', FINISHED: 'FINISHED' };
+const STATUSES = { OPENING: 'OPENING', BIDDING: 'BIDDING', CLOSED: 'CLOSED', FILLUP: 'FILLUP', TRADING: 'TRADING', FINISHED: 'FINISHED' };
 const SELL_MODE_AUTO = 'AUTO';
 
 let lastKey = '';
@@ -96,6 +96,10 @@ function render(state) {
     }
   } else if (state.phase === STATUSES.BIDDING) {
     renderRegularBid(root, state);
+  } else if (state.phase === STATUSES.TRADING) {   // trading window (#2 / #12)
+    root.innerHTML = '<div class="waiting">Trading window — captains are negotiating.' +
+      '<span class="state-hint">The admin enters the agreed trades; they apply when the window closes.</span></div>';
+    return;
   } else if (state.paused) {   // admin pause mid-auction (status CLOSED internally)
     root.innerHTML = '<div class="waiting">The auction is paused.' +
       '<span class="state-hint">It continues where it stopped once the admin resumes it.</span></div>' + brokeBox(state);

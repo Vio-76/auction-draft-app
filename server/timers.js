@@ -13,6 +13,7 @@ const { STATUS } = require('./config');
 const { markChanged } = require('./bus');
 const turn = require('./logic/turn');
 const sell = require('./logic/sell');
+const trade = require('./logic/trade');
 const log = require('./auditLog');
 
 let interval = null;
@@ -36,7 +37,7 @@ function tick() {
 
   const s = state.settings;
   const live = s.status === STATUS.OPENING || s.status === STATUS.BIDDING
-    || !!sell.recentSoldMessage() || !!sell.recentOpeningMessage();
+    || !!sell.recentSoldMessage() || !!sell.recentOpeningMessage() || !!trade.currentReveal();
   if (live) markChanged(); // no state change — just re-push time-derived fields (banners expire on time)
 }
 

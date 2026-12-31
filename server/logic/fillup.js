@@ -12,6 +12,7 @@
 const { state, captainById, openPlayers } = require('../state');
 const { STATUS } = require('../config');
 const team = require('./team');
+const trade = require('./trade');
 
 // ----- order -----
 
@@ -183,7 +184,7 @@ function settle() {
   const totalSlots = order.map(captainById).reduce((n, c) => n + openSlots(c), 0);
   state.settings.fillQuota = computeQuotas(totalSlots);
   if (!order.length || !eligiblePlayers().length) {
-    state.settings.status = STATUS.FINISHED;
+    trade.openEnd();   // the end trading window; closing it finishes the auction
   }
 }
 

@@ -43,6 +43,32 @@
       </div>
     </section>
 
+    <!-- Trading windows (#2 / #12): always shown; the trade form is greyed out while no window is open. -->
+    <section class="card trades-card">
+      <div class="card-head">
+        <h2>Trades <span class="pill" id="trade-status"></span></h2>
+        <div class="btn-row">
+          <button class="btn" id="trade-open-btn" onclick="openTradeWindow()">Open trading window</button>
+          <button class="btn btn-accent" id="trade-close-btn" onclick="closeTradeWindow()" disabled>Close window &amp; apply trades</button>
+        </div>
+      </div>
+      <div class="trade-settings">
+        <label class="inline">Middle window opens at ≤
+          <input type="number" id="trade-threshold" min="0" step="1" placeholder="off">
+          empty slots</label>
+        <span class="hint" id="trade-empty"></span>
+        <label class="inline"><input type="checkbox" id="trade-middle-done"> Middle window already done this run</label>
+        <button class="btn btn-sm" onclick="saveTradeSettings()">Save</button>
+      </div>
+      <div class="trade-body" id="trade-body">
+        <div class="trade-form" id="trade-form"></div>
+        <div class="trade-sub">Pending <span class="hint">· applied in this order when the window closes</span></div>
+        <div id="trade-pending"></div>
+      </div>
+      <div class="trade-sub">History</div>
+      <div id="trade-history" class="hint">No trades yet.</div>
+    </section>
+
     <div class="cols">
       <!-- Settings -->
       <section class="card">
@@ -91,6 +117,7 @@
           <label>Auto-sell window (s) <input type="number" id="set-autoWindow" min="0" step="1"></label>
           <label>Admin sell button cooldown (s) <input type="number" id="set-soldCooldown" min="0" step="1"></label>
           <label>Sold announcement (s) <input type="number" id="set-soldMessageSeconds" min="0" step="1"></label>
+          <label>Trade announcement, per trade (s) <input type="number" id="set-tradeMessageSeconds" min="0" step="1"></label>
         </div>
         <div class="form-grid set-pane" role="tabpanel" data-tab="2">
           <label>Team budget <input type="number" id="set-teamBudget" min="0" step="1"></label>

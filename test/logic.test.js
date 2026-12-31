@@ -163,11 +163,13 @@ test('uncontestable opening bid auto-sells immediately when the other team is fu
   turn.advanceTurn(); persistAll();
   assert.equal(turn.currentTurnCaptain().id, A.id);
   assert.deepEqual(bids.placeOpeningBid(A, 'Solo', 5), { ok: true });
-  // Should have auto-sold + advanced (no one could outbid). A is now full -> all full -> FINISHED.
+  // Should have auto-sold + advanced (no one could outbid). A is now full -> all full -> the end
+  // trading window (closing it finishes).
   const solo = state.players.find((p) => p.name === 'Solo');
   assert.equal(solo.status, PLAYER_STATUS.SOLD);
   assert.equal(solo.captainId, A.id);
-  assert.equal(state.settings.status, STATUS.FINISHED);
+  assert.equal(state.settings.status, STATUS.TRADING);
+  assert.equal(state.settings.trading.window, 'END');
 });
 
 test('a sale defers the next opening deadline by the sold-message duration', () => {
@@ -556,7 +558,7 @@ test('fill-up round: starts when only broke captains are left, picks in stack or
 
   assert.equal(bids.fillPick(A, 'Gold1').ok, true);
   assert.equal(bids.fillPick(A, 'Silver3').ok, true);               // last quota pick
-  assert.equal(state.settings.status, STATUS.FINISHED);              // stack empty → done
+  assert.equal(state.settings.status, STATUS.TRADING);               // stack empty → the end trading window
 });
 
 test('fill-up round: admin assign counts against the quota; admin can reorder the stack; ends if nothing pickable', () => {
@@ -590,7 +592,7 @@ test('fill-up round: admin assign counts against the quota; admin can reorder th
   assert.deepEqual(state.settings.fillOrder, [A.id, B.id]);
 
   assert.equal(bids.fillPick(A, 'Gold1').ok, true);                 // last pickable player taken
-  assert.equal(state.settings.status, STATUS.FINISHED);              // nothing left → finished with empty slots
+  assert.equal(state.settings.status, STATUS.TRADING);               // nothing left → end trading window, with empty slots
 });
 
 test('fill-up round: quotas are live — a higher-tier pick lowers its quota, unassigning it gives the pick back', () => {
@@ -938,7 +940,10 @@ test('Set Finished remembers where it was: Resume undoes it; a natural finish ha
   assert.equal(state.settings.finishedFrom, null);
   assert.equal(sell.finalizeSaleAndAdvance().ok, true);         // A full → B opens (skips the post-resume sell cooldown)
   assert.deepEqual(bids.placeOpeningBid(B, 'Caps', 5), { ok: true });
-  // nobody can outbid B (A is full): the opening bid sells at once → B full too → natural finish
+  // nobody can outbid B (A is full): the opening bid sells at once → B full too → the end trading
+  // window; closing it is a natural finish: nothing to resume
+  assert.equal(state.settings.status, STATUS.TRADING);
+  assert.equal(admin.closeTrading().ok, true);
   assert.equal(state.settings.status, STATUS.FINISHED);
   assert.equal(state.settings.finishedFrom, null);
   assert.equal(admin.resume().ok, false);
@@ -1209,6 +1214,9 @@ test('full simulated auction: Start → bidding wars, skips, a timeout, auto + a
   soldTo('Gold3', D, 0);
   soldTo('Gold4', A, 0);
 
+  // every team full → the end trading window; closed without trades → finished
+  assert.equal(state.settings.status, STATUS.TRADING);
+  assert.equal(asAdmin('trade/close', () => admin.closeTrading()).ok, true);
   // Finished: every team full, budgets add up, the pool is empty
   assert.equal(state.settings.status, STATUS.FINISHED);
   for (const cap of [A, B, C, D]) assert.equal(team.isCaptainFull(cap), true);
@@ -1274,7 +1282,199 @@ test('full simulated auction: Start → bidding wars, skips, a timeout, auto + a
     'FILL-UP    A picks next (1 open slot)',
     'PICK       A picks Gold4 (fill-up, $0)',
     "FULL       A's team is full",
-    'FINISHED   all teams are full',
+    'TRADING    end trading window opened (all teams are full)',
+    'ADMIN      closed the end trading window (0 trades)',
+    'FINISHED   end trading window closed',
+  ]);
+  log.clearAll();
+});
+
+// ---------- trading windows (#2 / #12) ----------
+
+const trade = require('../server/logic/trade');
+
+/** A, B, C (budget 50, 3 slots). A: Faker $25, Bin $5 · B: Chovy $20 · C: Zeus $10 (co-captain), Kiin $12. */
+function tradeSetup(settings = {}) {
+  setup({
+    settings: { teamBudget: 50, teamSlots: 3, smallBlind: 1, openingTimeout: 30, sellMode: SELL_MODE.MANUAL, ...settings },
+    captains: [{ name: 'A' }, { name: 'B' }, { name: 'C' }],
+    players: [
+      { name: 'Faker', status: PLAYER_STATUS.SOLD, captainId: 1, price: 25 },
+      { name: 'Bin', status: PLAYER_STATUS.SOLD, captainId: 1, price: 5 },
+      { name: 'Chovy', status: PLAYER_STATUS.SOLD, captainId: 2, price: 20 },
+      { name: 'Zeus', status: PLAYER_STATUS.SOLD, captainId: 3, price: 10 },
+      { name: 'Kiin', status: PLAYER_STATUS.SOLD, captainId: 3, price: 12 },
+      { name: 'P1' }, { name: 'P2' }, { name: 'P3' }, { name: 'P4' },
+    ],
+  });
+  state.players.find((p) => p.name === 'Zeus').coCaptain = true;
+  state.players.forEach((p, i) => { if (p.status === PLAYER_STATUS.SOLD) p.soldSeq = i + 1; });
+  const pid = (name) => state.players.find((p) => p.name === name).id;
+  const T = (a, aNames, b, bNames) => ({ a: { captainId: a.id, playerIds: aNames.map(pid) }, b: { captainId: b.id, playerIds: bNames.map(pid) } });
+  return { caps: state.captains, pid, T, owner: (n) => state.players.find((p) => p.name === n) };
+}
+
+test('trading: the middle window opens after the sale that brings the empty slots down to the threshold, once per run', () => {
+  const { caps: [A, B, C] } = tradeSetup({ tradeThreshold: 3 });
+  assert.equal(trade.emptySlots(), 4);                                  // A 1, B 2, C 1
+  assert.equal(admin.startAuction().ok, true);
+  assert.equal(turn.currentTurnCaptain().id, A.id);
+  assert.equal(bids.placeOpeningBid(A, 'P1', 1).ok, true);
+  assert.equal(sell.finalizeSaleAndAdvance().ok, true);                 // A full → 3 empty slots
+  assert.equal(state.settings.status, STATUS.TRADING);
+  assert.equal(state.settings.trading.window, 'MIDDLE');
+  assert.equal(state.clocks.openingDeadline, 0);                        // no clock while trading
+  assert.equal(bids.placeOpeningBid(B, 'P2', 1).ok, false);             // nobody opens during the window
+  assert.equal(admin.pause().ok, false);                                // nothing to pause
+
+  assert.equal(admin.closeTrading().ok, true);                          // no trades: just continue
+  assert.equal(state.settings.status, STATUS.OPENING);
+  assert.equal(turn.currentTurnCaptain().id, B.id);                     // the captain after A
+  assert.equal(state.settings.middleTradeDone, true);
+  assert.equal(bids.placeOpeningBid(B, 'P2', 1).ok, true);
+  assert.equal(sell.finalizeSaleAndAdvance().ok, true);                 // 2 empty: no second window
+  assert.equal(state.settings.status, STATUS.OPENING);
+
+  assert.equal(admin.startAuction().ok, true);                          // a new run forgets the flag
+  assert.equal(state.settings.middleTradeDone, false);
+  assert.equal(admin.updateSettings({ tradeThreshold: '' }).ok, true);  // empty = no middle window
+  assert.equal(state.settings.tradeThreshold, null);
+  void C;
+});
+
+test('trading: middle-window rules — two teams, ≥1 player each, no co-captains, one trade per player, no overfill, no negative budget', () => {
+  const { caps: [A, B, C], T } = tradeSetup();
+  assert.equal(admin.addTrade(T(A, ['Faker'], B, ['Chovy'])).ok, false);   // no window open
+  admin.startAuction();
+  assert.equal(admin.openTrading().ok, true);                          // by hand, during A's opening turn
+  assert.equal(state.settings.trading.window, 'MIDDLE');
+  assert.match(admin.addTrade(T(A, ['Faker'], A, ['Bin'])).error, /two different teams/);
+  assert.match(admin.addTrade(T(A, ['Faker'], B, [])).error, /B has to give at least one player/);
+  assert.match(admin.addTrade(T(A, ['Faker'], C, ['Zeus'])).error, /co-captain/);
+  assert.match(admin.addTrade(T(A, ['Chovy'], B, ['Faker'])).error, /isn't on A's team/);
+  // B (2 empty slots) takes two players for one: fine; A then has 2 players
+  assert.equal(admin.addTrade(T(A, ['Faker', 'Bin'], B, ['Chovy'])).ok, true);
+  assert.match(admin.addTrade(T(A, ['Faker'], C, ['Kiin'])).error, /already in another trade/);
+  // Chovy is in trade 1 already: the new trade is the one refused (trade 1 stays fine)
+  assert.match(admin.addTrade(T(B, ['Chovy'], C, ['Kiin'])).error, /Chovy is already in another trade/);
+  assert.deepEqual(payload.buildAdminState().trades.pending[0].errors, []);
+  // C with a full team can't take two for one: over 3 slots
+  admin.assignPlayerToTeam(state.players.find((p) => p.name === 'P1').id, C.id, 1);
+  admin.deleteTrade(state.settings.trades[0].id);
+  assert.match(admin.addTrade(T(A, ['Faker', 'Bin'], C, ['Kiin'])).error, /C's team would have more than 3 players/);
+  state.settings.teamBudget = 32;                                         // left: A $2 · B $12 · C $9
+  assert.match(admin.addTrade(T(A, ['Bin'], C, ['Kiin'])).error, /A would end at −\$5\. Not allowed in the middle window/);
+  // the team receiving more value pays: C would take Faker ($25) for Kiin ($12) and end at −$4
+  assert.match(admin.addTrade(T(A, ['Faker'], C, ['Kiin'])).error, /C would end at −\$4/);
+  assert.equal(admin.addTrade(T(A, ['Faker'], B, ['Chovy'])).ok, true);   // B pays A $5: both end at $7
+  assert.deepEqual(payload.buildAdminState().trades.pending.map((t) => [t.pays, t.aLeft, t.bLeft]), [[{ from: 'B', to: 'A', amount: 5 }, 7, 7]]);
+});
+
+test('trading: closing applies trades in order — prices travel, the difference is the payment, traded players join the bottom', () => {
+  const { caps: [A, B, C], T, owner, pid } = tradeSetup();
+  admin.startAuction();
+  admin.openTrading();
+  assert.equal(admin.addTrade(T(A, ['Faker'], B, ['Chovy'])).ok, true);   // B pays A $5
+  const before = [A, B, C].map(team.remainingBudget);
+  assert.deepEqual(before, [20, 30, 28]);
+  const st = payload.buildAdminState().trades;
+  assert.equal(st.window, 'MIDDLE');
+  assert.deepEqual(st.pending[0].pays, { from: 'B', to: 'A', amount: 5 });
+  assert.deepEqual([st.pending[0].aLeft, st.pending[0].bLeft], [25, 25]);
+  // chained: B's budget after trade 1 decides trade 2 (Faker is busy; Kiin from C for Chovy… Chovy is busy too)
+  assert.equal(admin.addTrade(T(A, ['Bin'], C, ['Kiin'])).ok, true);      // C pays nothing extra: A pays C $7
+
+  assert.equal(admin.closeTrading().ok, true);
+  assert.equal(owner('Faker').captainId, B.id);
+  assert.equal(owner('Faker').price, 25);                                // keeps their price
+  assert.equal(owner('Chovy').captainId, A.id);
+  assert.equal(owner('Kiin').captainId, A.id);
+  assert.equal(owner('Bin').captainId, C.id);
+  assert.deepEqual([A, B, C].map(team.remainingBudget), [18, 25, 35]);   // A +5 −7, B −5, C +7
+  assert.deepEqual(require('../server/state').draftedPlayers(A.id).map((p) => p.name), ['Chovy', 'Kiin']);
+  assert.equal(state.settings.trades.every((t) => t.status === 'applied'), true);
+  const marks = trade.tradedMarks();
+  assert.deepEqual(marks[pid('Faker')], [{ from: 'A', window: 'MIDDLE' }]);
+  assert.deepEqual(marks[pid('Chovy')], [{ from: 'B', window: 'MIDDLE' }]);
+  assert.equal(state.clocks.lastTrades.trades.length, 2);                // the board reveal
+  assert.equal(state.clocks.lastTrades.trades[0].a.left, 25);
+  // the next turn's clock waits for the reveal (2 trades × 5s)
+  assert.equal(state.settings.status, STATUS.OPENING);
+  assert.ok(state.clocks.openingDeadline - Date.now() > 30 * 1000 + 9 * 1000);
+  // moved by hand afterwards: the mark goes
+  admin.assignPlayerToTeam(pid('Faker'), C.id, 25);
+  assert.equal(trade.tradedMarks()[pid('Faker')], undefined);
+});
+
+test('trading: the end window needs equal counts, warns below $0, and finishes on close; close is refused if a trade broke', () => {
+  const { caps: [A, B, C], T, owner, pid } = tradeSetup();
+  admin.startAuction();
+  admin.finish();
+  assert.equal(admin.openTrading().ok, true);                          // once finished: the end window
+  assert.equal(state.settings.trading.window, 'END');
+  assert.match(admin.addTrade(T(A, ['Faker', 'Bin'], B, ['Chovy'])).error, /same number of players/);
+  state.settings.teamBudget = 32;                                         // left: A $2 · B $12 · C $10
+  const r = admin.addTrade(T(A, ['Bin'], C, ['Kiin']));                   // A would end at −$5: only a warning
+  assert.equal(r.ok, true);
+  const pend = payload.buildAdminState().trades.pending[0];
+  assert.deepEqual(pend.warnings, ['A would end at −$5.']);
+  assert.equal(pend.pays, null);                                          // no money in the end window
+  // an admin roster edit during the window breaks the trade: Close is refused until it's fixed
+  admin.removePlayerFromTeam(pid('Kiin'));
+  assert.match(admin.closeTrading().error, /Kiin isn't on C's team/);
+  assert.equal(state.settings.status, STATUS.TRADING);
+  admin.assignPlayerToTeam(pid('Kiin'), C.id, 12);
+  assert.equal(admin.closeTrading().ok, true);
+  assert.equal(state.settings.status, STATUS.FINISHED);
+  assert.equal(owner('Kiin').captainId, A.id);
+  assert.equal(state.settings.teamBudget - team.spentByCaptain(A), -5);
+  void B;
+});
+
+test('trading: Open is only between lots; Set Finished during a window can be undone; Start clears the trades', () => {
+  const { caps: [A, B], T } = tradeSetup();
+  admin.startAuction();
+  assert.equal(bids.placeOpeningBid(A, 'P1', 1).ok, true);
+  assert.match(admin.openTrading().error, /between lots/);               // a player is on the block
+  sell.finalizeSaleAndAdvance();
+  assert.equal(admin.openTrading().ok, true);
+  assert.equal(admin.addTrade(T(A, ['Bin'], B, ['Chovy'])).ok, true);
+  assert.match(admin.emptyTeams().error, /trading window/);
+  assert.equal(admin.finish().ok, true);
+  assert.equal(admin.resume().ok, true);                                 // back into the window
+  assert.equal(state.settings.status, STATUS.TRADING);
+  assert.equal(trade.pendingTrades().length, 1);
+  assert.equal(admin.startAuction().ok, true);
+  assert.deepEqual(state.settings.trades, []);
+  assert.equal(state.settings.trading, null);
+});
+
+test('trading: the audit log records the window, every trade entered / deleted, and what closing applied', () => {
+  const log = require('../server/auditLog');
+  log.clearAll();
+  const { caps: [A, B, C], T } = tradeSetup({ tradeThreshold: 3 });
+  const asAdmin = (path, body, fn) => { const b = log.snapshot(true); const r = fn(); if (r.ok) log.adminAction(path, body, b); return r; };
+  asAdmin('start', {}, () => admin.startAuction());
+  bids.placeOpeningBid(A, 'P1', 1);
+  asAdmin('sold', {}, () => sell.finalizeSaleAndAdvance());             // → middle window (skips the sell cooldown)
+  asAdmin('trade/add', {}, () => admin.addTrade(T(A, ['Faker'], B, ['Chovy'])));
+  asAdmin('trade/add', {}, () => admin.addTrade(T(A, ['Bin'], C, ['Kiin'])));
+  const id = state.settings.trades[1].id;
+  asAdmin('trade/delete', { id }, () => admin.deleteTrade(id));
+  asAdmin('trade/close', {}, () => admin.closeTrading());
+  const text = log.fileText(log.listFiles()[0].id).text;
+  const body = text.split('\n').filter((l) => /^\d\d:\d\d:\d\d  /.test(l)).map((l) => l.slice(10));
+  assert.deepEqual(body, [
+    'TURN       A to open (30s)',
+    'SOLD       P1 → A for $1 (sold by admin)',
+    "FULL       A's team is full",
+    'TRADING    middle trading window opened (3 empty slots left, threshold 3)',
+    'ADMIN      entered trade #1 (middle window): A gives Faker ($25) ⇄ B gives Chovy ($20) · B pays A $5',
+    'ADMIN      entered trade #2 (middle window): A gives Bin ($5) ⇄ C gives Kiin ($12) · A pays C $7',
+    'ADMIN      deleted trade #2: A gives Bin ($5) ⇄ C gives Kiin ($12)',
+    'ADMIN      closed the middle trading window (1 trade)',
+    'TRADE      #1 A gives Faker ($25) ⇄ B gives Chovy ($20) · B pays A $5 → budgets A $24, B $25',
+    'TURN       B to open (30s)',
   ]);
   log.clearAll();
 });

@@ -162,6 +162,7 @@ function saveSettings() {
     autoWindow: numVal('set-autoWindow'), soldCooldown: numVal('set-soldCooldown'),
     openingMessageSeconds: numVal('set-openingMessageSeconds'),
     soldMessageSeconds: numVal('set-soldMessageSeconds'),
+    tradeMessageSeconds: numVal('set-tradeMessageSeconds'),
   };
   adminAction('settings', { patch });
 }
@@ -494,7 +495,7 @@ function setVal(id, v) { const e = document.getElementById(id); if (e) e.value =
 function renderStatus(s) {
   const a = s.auction || {};
   const cells = [
-    ['Phase', '<span class="pill ' + s.phase + '">' + (s.phase === 'CLOSED' ? 'PAUSED' : s.phase) + '</span>'],   // CLOSED is internal; the UI says Paused
+    ['Phase', '<span class="pill ' + s.phase + '">' + (s.phase === 'CLOSED' ? 'PAUSED' : s.phase === 'TRADING' ? 'TRADING WINDOW' : s.phase) + '</span>'],   // CLOSED is internal; the UI says Paused
     ['Turn', esc(s.currentTurnCaptain || '—')],
     ['On the block', esc(a.player || '—')],
     ['Highest bid', a.player ? ('$' + a.highestBid + (a.byCaptain ? ' · ' + esc(a.byCaptain) : '')) : '—'],
@@ -552,6 +553,8 @@ function renderStatus(s) {
     const b = document.getElementById(id);
     if (b) { b.disabled = inFill; b.title = inFill ? 'Not during the fill-up round' : ''; }
   }
+  const emptyBtn = document.getElementById('empty-teams-btn');
+  if (emptyBtn && s.phase === 'TRADING') { emptyBtn.disabled = true; emptyBtn.title = 'Not while a trading window is open'; }
 }
 
 /** Fill-up order (#7): who picks next in the fill-up round, top first. Shown once anyone is broke;
@@ -602,6 +605,7 @@ function fillSettingsOnce(s) {
   setVal('set-soldCooldown', s.settings.soldCooldown);
   setVal('set-openingMessageSeconds', s.settings.openingMessageSeconds);
   setVal('set-soldMessageSeconds', s.settings.soldMessageSeconds);
+  setVal('set-tradeMessageSeconds', s.settings.tradeMessageSeconds);
 }
 
 /** Logs card: one download link per log file (a new one per Start auction), newest first. */
@@ -706,6 +710,212 @@ function renderPlayers() {
   document.getElementById('players-tbl').innerHTML = html;
 }
 
+// ----- trading windows (#2 / #12) -----
+// The Trades card: settings (middle-window threshold + done flag), Open / Close, the trade form, the
+// pending list (in apply order, with the server's checks), and the history. The form is greyed out
+// while no window is open. The server checks every trade; the preview here is only a guide.
+
+const WINDOW_NAME = { MIDDLE: 'Middle window', END: 'End window' };
+let tradeDraft = { editId: null, a: { captainId: '', playerIds: [] }, b: { captainId: '', playerIds: [] } };
+let tradeSig = '';
+let tradeSettingsSig = '';
+
+const tMoney = (n) => (n < 0 ? '−$' + -n : '$' + n);
+function tradeState() { return (STATE && STATE.trades) || {}; }
+function captainName(id) { const c = (STATE.captains || []).find((x) => x.id === Number(id)); return c ? c.name : '?'; }
+
+/** Tradable players of a team: drafted, not the co-captain, not in another pending trade (the
+ *  trade being edited keeps its own players). */
+function tradablePlayers(captainId) {
+  if (!captainId) return [];
+  const ts = tradeState();
+  const editing = (ts.pending || []).find((t) => t.id === tradeDraft.editId);
+  const own = new Set(editing ? [...editing.a.players, ...editing.b.players].map((p) => p.id) : []);
+  const busy = new Set((ts.busy || []).filter((id) => !own.has(id)));
+  return (STATE.players || []).filter((p) => p.status === 'sold' && p.captainId === Number(captainId) && !p.coCaptain && !busy.has(p.id));
+}
+function priceOf(id) { const p = (STATE.players || []).find((x) => x.id === id); return p ? p.price || 0 : 0; }
+
+/** Live preview of the draft: values, who pays, budgets + player counts after (from the server's
+ *  projection after the pending trades, with the edited trade taken back out). */
+function tradePreview() {
+  const ts = tradeState();
+  const d = tradeDraft;
+  if (!d.a.captainId || !d.b.captainId || !ts.projected) return null;
+  const base = (cid) => Object.assign({}, ts.projected[cid] || { left: 0, count: 0 });
+  const A = base(d.a.captainId), B = base(d.b.captainId);
+  const editing = (ts.pending || []).find((t) => t.id === d.editId);
+  if (editing && !editing.errors.length) {     // undo the edited trade's own effect
+    const va = editing.a.players.reduce((n, p) => n + p.price, 0), vb = editing.b.players.reduce((n, p) => n + p.price, 0);
+    const undo = (side, give, get, nGive, nGet) => { side.left += get - give; side.count += nGive - nGet; };
+    if (Number(editing.a.captainId) === Number(d.a.captainId)) undo(A, va, vb, editing.a.players.length, editing.b.players.length);
+    if (Number(editing.b.captainId) === Number(d.b.captainId)) undo(B, vb, va, editing.b.players.length, editing.a.players.length);
+  }
+  const va = d.a.playerIds.reduce((n, id) => n + priceOf(id), 0), vb = d.b.playerIds.reduce((n, id) => n + priceOf(id), 0);
+  const na = d.a.playerIds.length, nb = d.b.playerIds.length;
+  return { va, vb, aLeft: A.left - vb + va, bLeft: B.left - va + vb, aCount: A.count - na + nb, bCount: B.count - nb + na, na, nb };
+}
+
+function tradeSideHtml(key, side) {
+  const caps = STATE.captains || [];
+  const other = tradeDraft[key === 'a' ? 'b' : 'a'].captainId;
+  let html = '<div class="trade-side"><select onchange="setTradeTeam(\'' + key + '\', this.value)"><option value="">— team —</option>';
+  for (const c of caps) {
+    if (String(c.id) === String(other)) continue;
+    html += '<option value="' + c.id + '"' + (String(c.id) === String(side.captainId) ? ' selected' : '') + '>' + esc(c.name) + '</option>';
+  }
+  html += '</select><div class="trade-gives">gives</div><div class="trade-players">';
+  const list = tradablePlayers(side.captainId);
+  if (!side.captainId) html += '<span class="hint">Choose a team</span>';
+  else if (!list.length) html += '<span class="hint">No tradable players (co-captains and players already in a trade can\'t be traded)</span>';
+  for (const p of list) {
+    const on = side.playerIds.includes(p.id);
+    html += '<label class="trade-pl' + (on ? ' on' : '') + '"><input type="checkbox"' + (on ? ' checked' : '') +
+      ' onchange="toggleTradePlayer(\'' + key + '\',' + p.id + ',this.checked)"> ' + esc(p.name) + ' <span class="pr">$' + (p.price || 0) + '</span></label>';
+  }
+  return html + '</div></div>';
+}
+
+function renderTradeForm() {
+  const ts = tradeState();
+  const box = document.getElementById('trade-form');
+  const d = tradeDraft;
+  const w = ts.window;
+  let html = '<div class="trade-sides">' + tradeSideHtml('a', d.a) + '<div class="trade-swap">⇄</div>' + tradeSideHtml('b', d.b) + '</div>';
+  const pv = w ? tradePreview() : null;
+  let summary = '', notes = [];
+  if (pv && (pv.na || pv.nb)) {
+    const an = esc(captainName(d.a.captainId)), bn = esc(captainName(d.b.captainId));
+    summary = an + ' gives <b>$' + pv.va + '</b> ⇄ ' + bn + ' gives <b>$' + pv.vb + '</b>';
+    if (w === 'MIDDLE') summary += pv.va === pv.vb ? ' · even' : ' · <b>' + (pv.vb > pv.va ? an + ' pays ' + bn : bn + ' pays ' + an) + ' $' + Math.abs(pv.vb - pv.va) + '</b>';
+    summary += ' <span class="hint">→ ' + an + ' ' + tMoney(pv.aLeft) + ' (' + pv.aCount + ' players) · ' + bn + ' ' + tMoney(pv.bLeft) + ' (' + pv.bCount + ' players)</span>';
+    const slots = STATE.settings.teamSlots;
+    if (!pv.na || !pv.nb) notes.push(['err', 'Each team has to give at least one player.']);
+    if (w === 'END' && pv.na && pv.nb && pv.na !== pv.nb) notes.push(['err', 'In the end window both teams trade the same number of players.']);
+    if (pv.aCount > slots) notes.push(['err', captainName(d.a.captainId) + '\'s team would have more than ' + slots + ' players.']);
+    if (pv.bCount > slots) notes.push(['err', captainName(d.b.captainId) + '\'s team would have more than ' + slots + ' players.']);
+    for (const [cid, left] of [[d.a.captainId, pv.aLeft], [d.b.captainId, pv.bLeft]]) {
+      if (left < 0) notes.push([w === 'MIDDLE' ? 'err' : 'warn', captainName(cid) + ' would end at ' + tMoney(left) + (w === 'MIDDLE' ? ': not allowed in the middle window.' : ': allowed, discuss it before closing.')]);
+    }
+  }
+  html += '<div class="trade-summary">' + (summary || '<span class="hint">' + (w ? 'Choose both teams and the players each one gives.' : 'Trades can be entered while a trading window is open.') + '</span>') + '</div>';
+  for (const [k, msg] of notes) html += '<div class="trade-note ' + k + '">' + (k === 'warn' ? WARN_SVG : '✕') + ' ' + esc(msg) + '</div>';
+  const ready = !!(w && pv && pv.na && pv.nb && !notes.some((n) => n[0] === 'err'));
+  html += '<div class="btn-row">' +
+    '<button class="btn btn-accent" onclick="submitTrade()"' + (ready ? '' : ' disabled') + '>' + (d.editId ? 'Save trade #' + d.editId : 'Add trade') + '</button>' +
+    (d.editId || d.a.captainId || d.b.captainId ? '<button class="btn" onclick="resetTradeDraft()">' + (d.editId ? 'Cancel edit' : 'Clear') + '</button>' : '') + '</div>';
+  box.innerHTML = html;
+}
+
+function setTradeTeam(key, cid) { tradeDraft[key] = { captainId: cid ? Number(cid) : '', playerIds: [] }; renderTradeForm(); }
+function toggleTradePlayer(key, id, on) {
+  const s = tradeDraft[key];
+  s.playerIds = on ? s.playerIds.concat(id) : s.playerIds.filter((x) => x !== id);
+  renderTradeForm();
+}
+function resetTradeDraft() { tradeDraft = { editId: null, a: { captainId: '', playerIds: [] }, b: { captainId: '', playerIds: [] } }; renderTradeForm(); }
+async function submitTrade() {
+  const d = tradeDraft;
+  const body = { a: { captainId: d.a.captainId, playerIds: d.a.playerIds }, b: { captainId: d.b.captainId, playerIds: d.b.playerIds } };
+  const res = await adminAction(d.editId ? 'trade/update' : 'trade/add', d.editId ? Object.assign({ id: d.editId }, body) : body);
+  if (res && res.ok) resetTradeDraft();
+}
+function editTrade(id) {
+  const t = (tradeState().pending || []).find((x) => x.id === id);
+  if (!t) return;
+  tradeDraft = { editId: id, a: { captainId: t.a.captainId, playerIds: t.a.players.map((p) => p.id) }, b: { captainId: t.b.captainId, playerIds: t.b.players.map((p) => p.id) } };
+  renderTradeForm();
+}
+function deleteTrade(id) { adminAction('trade/delete', { id }, 'Delete trade #' + id + '?'); }
+
+function tradeLine(t) {
+  const side = (s) => '<b>' + esc(s.name) + '</b> gives ' + s.players.map((p) => esc(p.name) + ' <span class="pr">$' + p.price + '</span>').join(', ');
+  let html = side(t.a) + ' <span class="trade-swap-sm">⇄</span> ' + side(t.b);
+  if (t.pays) html += ' · <b>' + esc(t.pays.from) + ' pays ' + esc(t.pays.to) + ' $' + t.pays.amount + '</b>';
+  else if (t.window === 'MIDDLE') html += ' · even';
+  return html;
+}
+
+function renderTradePending(ts) {
+  const box = document.getElementById('trade-pending');
+  const list = ts.pending || [];
+  if (!list.length) { box.innerHTML = '<div class="hint">' + (ts.window ? 'No trades entered yet.' : '—') + '</div>'; return; }
+  box.innerHTML = list.map((t) => {
+    const msgs = t.errors.map((m) => '<div class="trade-note err">✕ ' + esc(m) + '</div>').join('') +
+      t.warnings.map((m) => '<div class="trade-note warn">' + WARN_SVG + ' ' + esc(m) + '</div>').join('');
+    return '<div class="trade-row' + (t.errors.length ? ' bad' : '') + '"><span class="trade-id">#' + t.id + '</span>' +
+      '<div class="trade-main"><div>' + tradeLine(t) + ' <span class="hint">→ ' + esc(t.a.name) + ' ' + tMoney(t.aLeft) + ' · ' + esc(t.b.name) + ' ' + tMoney(t.bLeft) + '</span></div>' + msgs + '</div>' +
+      '<div class="actions"><button class="btn btn-sm" onclick="editTrade(' + t.id + ')">Edit</button>' +
+      '<button class="btn btn-sm btn-danger" onclick="deleteTrade(' + t.id + ')">Delete</button></div></div>';
+  }).join('');
+}
+
+function renderTradeHistory(ts) {
+  const box = document.getElementById('trade-history');
+  const list = ts.history || [];
+  if (!list.length) { box.className = 'hint'; box.textContent = 'No trades yet.'; return; }
+  box.className = '';
+  const time = (ms) => new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  box.innerHTML = list.map((t) => '<div class="trade-row done"><span class="trade-id">#' + t.id + '</span><div class="trade-main">' +
+    '<span class="tag">' + WINDOW_NAME[t.window] + '</span> ' + tradeLine(t) +
+    ' <span class="hint">→ ' + esc(t.a.name) + ' ' + tMoney(t.a.left) + ' · ' + esc(t.b.name) + ' ' + tMoney(t.b.left) + ' · ' + time(t.at) + '</span></div></div>').join('');
+}
+
+function renderTrades(s) {
+  const ts = s.trades || {};
+  const w = ts.window;
+  const pill = document.getElementById('trade-status');
+  pill.textContent = w ? WINDOW_NAME[w] + ' open' : 'Closed';
+  pill.className = 'pill ' + (w ? 'TRADING' : 'CLOSED');
+  // Open: between lots (an opening turn, or paused before a player is opened) or once finished.
+  const set = s.settings || {};
+  const between = (s.phase === 'OPENING' || (s.phase === 'CLOSED' && set.paused && set.paused.from === 'OPENING')) && !(s.auction && s.auction.player);
+  const openBtn = document.getElementById('trade-open-btn');
+  openBtn.disabled = !!w || !(between || s.phase === 'FINISHED');
+  openBtn.textContent = s.phase === 'FINISHED' ? 'Open end window' : 'Open middle window';
+  openBtn.title = openBtn.disabled && !w ? 'Opens between lots (an opening turn, or paused before a player is opened) or once finished' : '';
+  const closeBtn = document.getElementById('trade-close-btn');
+  closeBtn.disabled = !w;
+  document.getElementById('trade-body').classList.toggle('off', !w);
+  const thr = ts.threshold;
+  document.getElementById('trade-empty').textContent = 'now ' + ts.emptySlots + ' empty' + (thr == null ? ' · no middle window' : '');
+  const setSig = JSON.stringify([thr, ts.middleDone]);
+  if (setSig !== tradeSettingsSig) {   // only on change, so typing isn't overwritten
+    tradeSettingsSig = setSig;
+    setVal('trade-threshold', thr == null ? '' : thr);
+    document.getElementById('trade-middle-done').checked = !!ts.middleDone;
+  }
+  if (!w && tradeDraft.editId) resetTradeDraft();
+  const sig = JSON.stringify([ts, (s.players || []).map((p) => [p.id, p.captainId, p.price, p.coCaptain, p.status]), (s.captains || []).map((c) => [c.id, c.name])]);
+  if (sig === tradeSig) return;
+  tradeSig = sig;
+  // Drop draft players that left the team or joined another trade.
+  for (const k of ['a', 'b']) {
+    const ok = new Set(tradablePlayers(tradeDraft[k].captainId).map((p) => p.id));
+    tradeDraft[k].playerIds = tradeDraft[k].playerIds.filter((id) => ok.has(id));
+  }
+  renderTradeForm();
+  renderTradePending(ts);
+  renderTradeHistory(ts);
+}
+
+function saveTradeSettings() {
+  adminAction('settings', { patch: { tradeThreshold: val('trade-threshold'), middleTradeDone: document.getElementById('trade-middle-done').checked } });
+}
+function openTradeWindow() {
+  const fin = STATE.phase === 'FINISHED';
+  adminAction('trade/open', {}, fin ? 'Open the end trading window? Closing it finishes the auction again.'
+    : 'Open the middle trading window now? Nobody can open a player until you close it.');
+}
+function closeTradeWindow() {
+  const ts = tradeState();
+  const n = (ts.pending || []).length;
+  const warn = (ts.pending || []).some((t) => t.warnings.length);
+  adminAction('trade/close', {}, (n ? 'Apply ' + n + ' trade' + (n === 1 ? '' : 's') + ' and close the ' + (ts.window === 'END' ? 'end' : 'middle') + ' window?'
+    : 'Close the window without any trades?') + (warn ? ' Some trades leave a team below $0.' : '') +
+    (ts.window === 'END' ? ' The auction is finished afterwards.' : ' The auction continues with the next opening turn.'));
+}
+
 function setConn(cls, text) {
   const el = document.getElementById('conn');
   if (el) { el.className = 'conn ' + cls; el.textContent = text; }
@@ -723,6 +933,7 @@ function onAdminState(state) {
   STATE = state;
   setConn('live', 'live');
   renderStatus(state);
+  renderTrades(state);
   fillSettingsOnce(state);
   renderCaptains(state);
   renderLogs(state);

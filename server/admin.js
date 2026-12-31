@@ -87,6 +87,13 @@ function registerAdminRoutes(app) {
   post('status',        (b) => A.setStatus(b.status));
   post('fillup/move',   (b) => A.moveFillUp(b.id, b.dir));
 
+  // trading windows
+  post('trade/open',    () => A.openTrading());
+  post('trade/close',   () => A.closeTrading());
+  post('trade/add',     (b) => A.addTrade(b));
+  post('trade/update',  (b) => A.updateTrade(b.id, b));
+  post('trade/delete',  (b) => A.deleteTrade(b.id));
+
   // settings
   post('settings',      (b) => A.updateSettings(b.patch || b));
   post('tiers',         (b) => A.setTiers(b.tiers));

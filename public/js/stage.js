@@ -1,6 +1,7 @@
 /* Board stage: the live scene above the team grid. One of six scenes shows at a time, picked
    from the board payload (board.js calls renderStage on every push):
-     pre       curtain closed — before the start ("Starting soon") or paused with nothing on the block
+     pre       curtain closed — before the start ("Starting soon"), paused with nothing on the block, or a
+               trading window ("Captains are negotiating…")
      opening   a captain is choosing a player (candle = opening window), up next + last sale
      bidding   the player on the pedestal with price + leader (candle = AUTO sell window); with
                bids hidden on the board (showBidOnBoard off) just "Bidding in progress" + the "?" block
@@ -142,7 +143,12 @@ function renderStage(state) {
   const lb = state.liveBid;
   let over = false, clock = null, clockKey = '';
 
-  if (scene === 'pre') {
+  if (scene === 'pre' && turn.phase === 'TRADING') {   // trading window: the captains negotiate in VC
+    setText(document.getElementById('pre-tag'), 'Trading window');
+    setText(document.getElementById('pre-big'), 'Captains are negotiating…');
+    setHtml(document.getElementById('pre-sub'), 'Trades are revealed here when the window closes');
+    setPedestal(null, false);
+  } else if (scene === 'pre') {
     const fillPaused = !!(state.fill && state.fill.paused);
     const paused = !!turn.pausedFrom || st.started;   // a pause before the first sale still says Paused
     setText(document.getElementById('pre-tag'), fillPaused ? 'Fill-up paused' : paused ? 'Paused' : 'Starting soon');

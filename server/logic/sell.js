@@ -9,6 +9,7 @@ const { state, playerById, captainById } = require('../state');
 const { STATUS, SELL_MODE } = require('../config');
 const team = require('./team');
 const turn = require('./turn');
+const trade = require('./trade');
 
 // ----- last-sale announcement (ephemeral) -----
 
@@ -105,6 +106,7 @@ function finalizeSaleAndAdvance() {
   clearLastBidTime();
   team.updateBrokeState();   // this sale is the moment anyone it priced out went broke (#7)
   turn.advanceTurn();
+  trade.maybeOpenMiddle();   // few empty slots left: the middle trading window, before the next turn
   // The sold banner owns the captain screen for soldMessageSeconds; defer the next turn-holder's
   // opening deadline by the same amount so their clock starts *after* the banner clears, not under it.
   if (state.settings.status === STATUS.OPENING) turn.deferOpeningDeadline(state.settings.soldMessageSeconds);

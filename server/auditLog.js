@@ -32,6 +32,7 @@ const { STATUS, SELL_MODE } = require('./config');
 const team = require('./logic/team');
 const turn = require('./logic/turn');
 const fillup = require('./logic/fillup');
+const trade = require('./logic/trade');
 
 // ----- time (German time, whatever the server's own zone is: Render runs on UTC) -----
 
@@ -118,6 +119,15 @@ function changes(before, opts = {}) {
       }
     }
     if (s.status !== before.status) {
+      if (s.status === STATUS.TRADING && !opts.quietTrade) {
+        const w = trade.currentWindow();
+        if (w === trade.WINDOW.MIDDLE) line('TRADING', `middle trading window opened (${trade.emptySlots()} empty slot${trade.emptySlots() === 1 ? '' : 's'} left, threshold ${s.tradeThreshold})`);
+        else {
+          const allFull = state.captains.every((c) => team.isCaptainFull(c));
+          line('TRADING', 'end trading window opened (' + (allFull ? 'all teams are full'
+            : before.status === STATUS.FILLUP ? 'fill-up round over: nothing left to pick' : 'nobody can open any more') + ')');
+        }
+      }
       if (s.status === STATUS.FILLUP && before.status !== STATUS.CLOSED) {
         line('FILL-UP', 'round started · order: ' + fillup.currentOrder().map((c) => c.name).join(', '));
       }
@@ -171,9 +181,10 @@ const SETTING_LABELS = {
   theme: 'theme', boardTitle: 'board title', showBidOnBoard: 'show bids on board', showBudgetOnBoard: 'show budget on board',
   showTurnOrderOnBoard: 'show opening order on board', teamIdentityAlways: 'team names & logos always on board',
   showTeamNameOnBoard: 'team names on board', closeCurtainOnPause: 'close curtain when paused',
+  tradeThreshold: 'middle trading window at empty slots ≤', middleTradeDone: 'middle trading window done', tradeMessageSeconds: 'trade announcement (s)',
 };
 // Run state, not settings: logged through changes() / the action's own line instead.
-const SETTING_SKIP = new Set(['status', 'marker', 'turnDirection', 'paused', 'finishedFrom', 'fillOrder', 'fillDone', 'fillQuota', 'tiers']);
+const SETTING_SKIP = new Set(['status', 'marker', 'turnDirection', 'paused', 'finishedFrom', 'fillOrder', 'fillDone', 'fillQuota', 'tiers', 'trades', 'trading']);
 
 const show = (v) => (typeof v === 'string' ? `"${v}"` : JSON.stringify(v));
 function tierText(t) {
@@ -278,6 +289,35 @@ function adminAction(path, body, before) {
         changes(before);
         return;
       }
+      case 'trade/open':
+        line('ADMIN', `opened the ${trade.WINDOW_LABEL[trade.currentWindow()]} trading window by hand`);
+        changes(before, { quietTrade: true });
+        return;
+      case 'trade/add':
+      case 'trade/update': {
+        const w = trade.currentWindow();
+        const id = path === 'trade/add' ? Math.max(...trade.pendingTrades().map((t) => t.id)) : Number(body.id);
+        const c = trade.checkAll(trade.pendingTrades(), w).find((x) => x.trade.id === id);
+        if (!c) return;
+        line('ADMIN', (path === 'trade/add' ? `entered trade #${id} (${trade.WINDOW_LABEL[w]} window): ` : `edited trade #${id}: `)
+          + trade.describe(c.trade, c.pays) + (c.warnings.length ? ' · warning: ' + c.warnings.join(' ') : ''));
+        return;
+      }
+      case 'trade/delete': {
+        const t = (before.settings.trades || []).find((x) => x.id === Number(body.id));
+        if (t) line('ADMIN', `deleted trade #${t.id}: ${trade.describe(t, null).replace(/ · even$/, '')}`);
+        return;
+      }
+      case 'trade/close': {
+        const was = new Set((before.settings.trades || []).filter((t) => t.status === 'pending').map((t) => t.id));
+        const done = trade.appliedTrades().filter((t) => was.has(t.id) && t.snap);
+        const w = before.settings.trading && before.settings.trading.window;
+        line('ADMIN', `closed the ${trade.WINDOW_LABEL[w] || ''} trading window (${done.length} trade${done.length === 1 ? '' : 's'})`);
+        for (const t of done) line('TRADE', `#${t.id} ${snapText(t.snap, t.window)}`);
+        changes(before, { quietFinish: true });
+        if (state.settings.status === STATUS.FINISHED) line('FINISHED', 'end trading window closed');
+        return;
+      }
       case 'fillup/move': {
         const c = captainById(Number(body.id));
         line('ADMIN', `moved ${c ? c.name : '?'} ${body.dir === 'up' ? 'up' : 'down'} in the fill-up order`);
@@ -293,6 +333,15 @@ function adminAction(path, body, before) {
   } catch (e) {
     console.error('audit log:', e.message);
   }
+}
+
+/** An applied trade from its snapshot: "KC gives Faker ($25) ⇄ C9 gives Chovy ($20) · C9 pays KC $5 → budgets KC $12, C9 $3". */
+function snapText(s, window) {
+  const side = (x) => `${x.name} gives ${x.players.map((p) => `${p.name} (${money(p.price)})`).join(', ')}`;
+  const nm = (id) => (id === s.a.captainId ? s.a.name : s.b.name);
+  const pays = s.pays ? ` · ${nm(s.pays.from)} pays ${nm(s.pays.to)} ${money(s.pays.amount)}` : window === trade.WINDOW.MIDDLE ? ' · even' : '';
+  const left = (n) => trade.money(n);
+  return `${side(s.a)} ⇄ ${side(s.b)}${pays} → budgets ${s.a.name} ${left(s.a.left)}, ${s.b.name} ${left(s.b.left)}`;
 }
 
 // ----- start: a new file with the general info -----

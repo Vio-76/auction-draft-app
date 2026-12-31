@@ -178,7 +178,7 @@ function showMessage(root, msg) {
 }
 
 // Header, top right: "<phase> · N teams". The turn order type / direction is admin-only.
-const PHASE_LABELS = { OPENING: 'Opening bid', BIDDING: 'Bidding', CLOSED: 'Paused', FILLUP: 'Fill-up round', FINISHED: 'Finished' };
+const PHASE_LABELS = { OPENING: 'Opening bid', BIDDING: 'Bidding', CLOSED: 'Paused', FILLUP: 'Fill-up round', TRADING: 'Trading window', FINISHED: 'Finished' };
 /** Section-header notes: the phase beside "Stage", the team count beside "Teams". */
 function updateSub(n, phase) {
   const ph = document.getElementById('stage-phase');
