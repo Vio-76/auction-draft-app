@@ -411,9 +411,16 @@ const normalizeGroup = (g) => {
   return GROUP_VALUES.includes(v) ? v : '';
 };
 
+/** Team names go into the team export string ("Team <name>: a, b | Team …"), so they can't hold its
+ *  separators. Returns the error text, or '' when the name is fine. Not retroactive. */
+function teamNameError(teamName) {
+  return /[,|]/.test(String(teamName || '')) ? 'Team names cannot contain a comma or "|" (they separate the names and teams in the team export string).' : '';
+}
+
 function addCaptain({ name, code, price, role, seat, discord, teamGroup, teamName } = {}) {
   const nm = String(name || '').trim();
   if (!nm) return err('Captain name is required.');
+  if (teamNameError(teamName)) return err(teamNameError(teamName));
   if (nameTaken(state.captains, nm)) return err(`A captain named "${nm}" already exists.`);
   const maxSeat = state.captains.reduce((m, c) => Math.max(m, c.seat), -1);
   const id = nextCaptainId();
@@ -469,6 +476,7 @@ function moveCaptain(id, dir) {
 function updateCaptain(id, patch = {}) {
   const c = captainById(Number(id));
   if (!c) return err('Unknown captain.');
+  if ('teamName' in patch && teamNameError(patch.teamName)) return err(teamNameError(patch.teamName));   // before any field changes
   if ('name' in patch) {
     const nm = String(patch.name).trim();
     if (!nm) return err('Name cannot be empty.');

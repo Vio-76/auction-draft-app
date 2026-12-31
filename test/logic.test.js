@@ -1544,3 +1544,14 @@ test('team export string: "Team <team name>:" when the team has a name, else its
   state.players[0].discord = 'faker_dc';                                  // Zeus has no discord name: skipped
   assert.equal(payload.buildAdminState().teamString, 'Team Heimer Spy: cap_a, faker_dc | Team 2: cap_b');
 });
+
+test('team names cannot contain the export string separators (comma, |); a refused edit changes nothing', () => {
+  setup({ captains: [{ name: 'A' }] });
+  assert.match(admin.addCaptain({ name: 'B', teamName: 'Red, Blue' }).error, /cannot contain a comma/);
+  assert.match(admin.addCaptain({ name: 'B', teamName: 'Red|Blue' }).error, /cannot contain a comma or "\|"/);
+  assert.equal(state.captains.length, 1);
+  const r = admin.updateCaptain(1, { name: 'Renamed', teamName: 'A, B' });
+  assert.equal(r.ok, false);
+  assert.equal(state.captains[0].name, 'A');                              // nothing changed
+  assert.equal(admin.updateCaptain(1, { teamName: 'Heimer Spy' }).ok, true);
+});
